@@ -141,12 +141,33 @@ def build():
     """)
     cell("""
     def run(module, *args, private_log=None):
-        cmd = [sys.executable, "-m", "src." + module, *map(str, args)]
-        if private_log:
-            with (OUT / private_log).open("w") as stream:
-                subprocess.run(cmd, stdout=stream, check=True, cwd=WORK)
-        else:
-            subprocess.run(cmd, check=True, cwd=WORK)
+        import time
+        cmd = [sys.executable, "-u", "-m", "src." + module, *map(str, args)]
+        log = OUT / (private_log or (module + ".log"))
+        progress = ("Epoch ", "Checking input geometry", "Scanning training masks", "Inferring ", "Fold ",
+                    "Saved new best model", "Training time limit", "Resumed from ", "Discovered ")
+        last = -float("inf")
+        with log.open("a", encoding="utf-8") as stream, subprocess.Popen(
+            cmd, cwd=WORK, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+        ) as process:
+            try:
+                for line in process.stdout:
+                    stream.write(line)
+                    message = line.strip()
+                    if not message.startswith(progress):
+                        continue
+                    now = time.monotonic()
+                    if "%|" not in message or now - last >= 60:
+                        print(message, flush=True)
+                        stream.flush()
+                        last = now
+                if process.wait():
+                    raise RuntimeError(f"{module} failed. Check the private log {log.name}.")
+            except BaseException:
+                if process.poll() is None:
+                    import signal
+                    process.send_signal(signal.SIGINT)
+                raise
 
     training_args = ["--config", CONFIG, "--data-root", DATA, "--output-dir", OUT]
     run("train", *training_args, "--inspect-only", private_log="inspection.log")

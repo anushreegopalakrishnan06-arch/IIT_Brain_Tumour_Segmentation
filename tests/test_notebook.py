@@ -44,6 +44,31 @@ def test_platform_detection(monkeypatch):
     assert not ns["KAGGLE"]
 
 
+def test_notebook_progress_and_private_errors(tmp_path, capsys):
+    import subprocess
+    import sys
+    import pytest
+
+    source = next("".join(c["source"]) for c in build()["cells"]
+                  if c["source"][0].startswith("def run("))
+    ns = dict(sys=sys, subprocess=subprocess, OUT=tmp_path, WORK=tmp_path)
+    exec(source.split("training_args =")[0], ns)
+    package = tmp_path / "src"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "trial.py").write_text(
+        "import sys\nprint('Fold 0: 4 train cases')\n"
+        "print('private details', file=sys.stderr)\nsys.exit(int(sys.argv[1]))\n"
+    )
+    ns["run"]("trial", 0)
+    with pytest.raises(RuntimeError, match="inspection.log"):
+        ns["run"]("trial", 1, private_log="inspection.log")
+    output = capsys.readouterr()
+    assert output.out == "Fold 0: 4 train cases\n" * 2 and not output.err
+    for name in ("trial.log", "inspection.log"):
+        assert "private details" in (tmp_path / name).read_text()
+
+
 def test_colab_download_protects_secrets(monkeypatch):
     import sys
     import traceback
