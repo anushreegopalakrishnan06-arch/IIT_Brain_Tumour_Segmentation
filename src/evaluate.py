@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from itertools import product
 from pathlib import Path
 from typing import Dict, List
 
@@ -15,7 +16,7 @@ from tqdm import tqdm
 
 from src.data.dataset import load_fold_records
 from src.data.transforms import load_and_preprocess_for_inference
-from src.metrics.competition_metrics import aggregate_case_metrics, evaluate_case
+from src.metrics.competition_metrics import aggregate_case_metrics, compute_dice, compute_lesion_metrics, evaluate_case, extract_regions
 from src.models.factory import build_model
 from src.postprocess import probs_to_labels
 
@@ -71,7 +72,7 @@ def main() -> None:
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     cfg = ckpt["config"]
     val_fold = int(args.val_fold if args.val_fold is not None else cfg["data"].get("val_fold", 0))
     target_mode = cfg["model"].get("target_mode", "regions")
@@ -98,7 +99,8 @@ def main() -> None:
     use_tta = (not args.no_tta) and bool(icfg.get("tta_flips", True))
     use_amp = bool(cfg["training"].get("amp", True)) and device.type == "cuda"
 
-    cached_probs: List[Dict] = []
+    # Retain only running totals. A fold of full-size probability maps exceeds 9 GiB.
+    trials = {key: 0.0 for key in product([50, 100, 150, 250], [0, 25, 50, 100], [0.4, 0.5, 0.6])}
     case_rows: List[Dict] = []
 
     for rec in tqdm(val_records, desc="Evaluating validation fold"):
@@ -144,7 +146,21 @@ def main() -> None:
             nib.save(out_nii, str(out_dir / "val_preds" / f"{rec['case_id']}.nii.gz"))
 
         if args.tune_postprocess:
-            cached_probs.append({"probs": full_probs, "gt": gt_mask, "spacing": spacing})
+            truth = extract_regions(gt_mask)
+            for key in trials:
+                min_wt, min_et, et_th = key
+                pred = extract_regions(probs_to_labels(
+                    full_probs, target_mode=target_mode, min_wt_cc_voxels=min_wt,
+                    min_et_voxels=min_et, et_thresh=et_th,
+                    wt_thresh=pp_cfg.get("wt_thresh", 0.5), tc_thresh=pp_cfg.get("tc_thresh", 0.5),
+                ))
+                lesions = compute_lesion_metrics(pred["WT"], truth["WT"], spacing)
+                trials[key] += (
+                    0.30 * compute_dice(pred["WT"], truth["WT"])
+                    + 0.30 * compute_dice(pred["TC"], truth["TC"])
+                    + 0.40 * compute_dice(pred["ET"], truth["ET"])
+                    + 0.10 * lesions["lesion_sensitivity"] - 0.02 * lesions["fp_vol_cm3"]
+                )
 
     df = pd.DataFrame(case_rows).sort_values("dice_mean", ascending=True)
     df.to_csv(out_dir / "val_case_metrics.csv", index=False)
@@ -157,44 +173,11 @@ def main() -> None:
     print("\nWorst 5 cases (for Technical Report failure analysis):")
     print(df[["case_id", "dice_wt", "dice_tc", "dice_et", "hd95_et", "fp_vol_cm3"]].head(5).to_string(index=False))
 
-    if args.tune_postprocess and cached_probs:
-        print("\n=== Grid-searching post-processing parameters ===")
-        best_score = -1.0
-        best_params = None
-        for min_wt in [50, 100, 150, 250]:
-            for min_et in [0, 25, 50, 100]:
-                for et_th in [0.40, 0.50, 0.60]:
-                    trial_metrics = []
-                    for item in cached_probs:
-                        pm = probs_to_labels(
-                            item["probs"],
-                            target_mode=target_mode,
-                            wt_thresh=0.50,
-                            tc_thresh=0.50,
-                            et_thresh=et_th,
-                            min_wt_cc_voxels=min_wt,
-                            min_et_voxels=min_et,
-                        )
-                        trial_metrics.append(evaluate_case(pm, item["gt"], spacing=item["spacing"]))
-                    agg = aggregate_case_metrics(trial_metrics)
-                    # Weighted proxy favoring ET + Dice + FP control
-                    proxy = (
-                        0.30 * agg["dice_wt"]
-                        + 0.30 * agg["dice_tc"]
-                        + 0.40 * agg["dice_et"]
-                        + 0.10 * agg["lesion_sensitivity"]
-                        - 0.02 * agg["fp_vol_cm3"]
-                    )
-                    if proxy > best_score:
-                        best_score = proxy
-                        best_params = (min_wt, min_et, et_th, agg)
-        if best_params:
-            min_wt, min_et, et_th, agg = best_params
-            print(
-                f"Best post-processing: min_wt_cc_voxels={min_wt}, min_et_voxels={min_et}, "
-                f"et_thresh={et_th:.2f} -> WT={agg['dice_wt']:.4f}, TC={agg['dice_tc']:.4f}, "
-                f"ET={agg['dice_et']:.4f}, Sens={agg['lesion_sensitivity']:.4f}, FP={agg['fp_vol_cm3']:.3f}cm3"
-            )
+    pd.DataFrame([summary]).to_csv(out_dir / "validation_summary.csv", index=False)
+    if args.tune_postprocess:
+        wt, et, threshold = max(trials, key=trials.get)
+        print(f"Validation proxy only (not an official score). Suggested inference flags "
+              f"--min-wt-cc {wt} --min-et-vox {et} --et-thresh {threshold}")
 
 
 if __name__ == "__main__":

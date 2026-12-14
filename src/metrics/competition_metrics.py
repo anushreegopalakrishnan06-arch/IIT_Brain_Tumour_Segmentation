@@ -1,8 +1,8 @@
-"""Exact per-case evaluation metrics for Pixels to Prognosis.
+"""Local per-case evaluation metrics for Pixels to Prognosis.
 
 Computes:
   - Per-region Dice (WT, TC, ET) with competition empty-region rules
-  - Per-region 95th-percentile Hausdorff Distance (HD95 in mm) via exact EDT surface distances
+  - Per-region 95th-percentile Hausdorff Distance (HD95 in mm) via nearest surface points
   - Lesion-wise sensitivity (connected components of WT)
   - False-positive volume (cm^3) and FP-control score
 """
@@ -13,6 +13,7 @@ from typing import Dict, List, Tuple
 
 import numpy as np
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 
 def extract_regions(mask: np.ndarray) -> Dict[str, np.ndarray]:
@@ -59,19 +60,11 @@ def compute_hd95_mm(
     if p_empty or g_empty:
         return float("inf")
 
-    p_surf = _surface_voxels(pred)
-    g_surf = _surface_voxels(gt)
-    if not np.any(p_surf):
-        p_surf = pred
-    if not np.any(g_surf):
-        g_surf = gt
-
-    # Exact Euclidean distance in mm from every voxel to the opposite surface
-    dt_to_gt = ndimage.distance_transform_edt(~g_surf, sampling=spacing)
-    dt_to_pred = ndimage.distance_transform_edt(~p_surf, sampling=spacing)
-
-    d_p_to_g = dt_to_gt[p_surf]
-    d_g_to_p = dt_to_pred[g_surf]
+    # Exact nearest neighbours on boundary coordinates avoid two full-volume EDTs.
+    p_surf = np.argwhere(_surface_voxels(pred)) * spacing
+    g_surf = np.argwhere(_surface_voxels(gt)) * spacing
+    d_p_to_g = cKDTree(g_surf).query(p_surf)[0]
+    d_g_to_p = cKDTree(p_surf).query(g_surf)[0]
     all_dists = np.concatenate([d_p_to_g, d_g_to_p])
     return float(np.percentile(all_dists, 95))
 
@@ -90,19 +83,15 @@ def compute_lesion_metrics(
     if num_gt == 0:
         lesion_sens = 1.0 if num_pred == 0 else 0.0
     else:
-        detected = 0
-        for lesion_idx in range(1, num_gt + 1):
-            if np.any(pred_wt & (gt_cc == lesion_idx)):
-                detected += 1
+        detected = np.count_nonzero(np.unique(gt_cc[pred_wt]))
         lesion_sens = float(detected / num_gt)
 
-    # False-positive volume: predicted WT components with zero overlap with any GT lesion
-    voxel_vol_cm3 = float(spacing[0] * spacing[1] * spacing[2]) / 1000.0
-    fp_voxels = 0
-    for pred_idx in range(1, num_pred + 1):
-        comp = pred_cc == pred_idx
-        if not np.any(gt_wt & comp):
-            fp_voxels += int(np.sum(comp))
+    # Count the volume of all unmatched components in one pass, even for noisy masks.
+    voxel_vol_cm3 = float(np.prod(spacing)) / 1000.0
+    sizes = np.bincount(pred_cc.ravel())
+    sizes[0] = 0
+    sizes[pred_cc[gt_wt]] = 0
+    fp_voxels = int(sizes.sum())
 
     fp_vol_cm3 = float(fp_voxels * voxel_vol_cm3)
     fp_score_10 = float(10.0 * max(0.0, 1.0 - fp_vol_cm3 / 10.0))
