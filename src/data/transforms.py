@@ -84,7 +84,7 @@ def get_base_preprocess_transforms(
     all_keys = ["image", "label"] if is_train_or_val else ["image"]
 
     transforms = [
-        LoadImaged(keys=all_keys, image_only=False),
+        LoadImaged(keys=all_keys, image_only=True),
         EnsureChannelFirstd(keys=all_keys),
     ]
 
@@ -93,7 +93,8 @@ def get_base_preprocess_transforms(
             CropForegroundd(
                 keys=all_keys,
                 source_key="image",
-                select_fn=lambda x: x > 0,
+                select_fn=lambda x: x != 0,
+                allow_smaller=True,
                 margin=4,
             )
         )
@@ -227,7 +228,7 @@ def load_and_preprocess_for_inference(
     stacked = np.stack(vols, axis=0)  # (4, H, W, D)
     orig_shape = stacked.shape[1:]
 
-    fg_mask = np.any(stacked > 0, axis=0)
+    fg_mask = np.any(stacked != 0, axis=0)
     if crop_foreground and np.any(fg_mask):
         coords = np.argwhere(fg_mask)
         mins = np.maximum(coords.min(axis=0) - margin, 0)
@@ -245,7 +246,7 @@ def load_and_preprocess_for_inference(
     # Channel-wise z-score normalization on non-zero voxels
     for c in range(cropped.shape[0]):
         ch = cropped[c]
-        mask = ch > 0 if normalize_nonzero else np.ones_like(ch, dtype=bool)
+        mask = ch != 0 if normalize_nonzero else np.ones_like(ch, dtype=bool)
         if np.any(mask):
             vals = ch[mask]
             mean = float(vals.mean())

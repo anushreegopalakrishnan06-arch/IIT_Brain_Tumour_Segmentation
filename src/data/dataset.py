@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -13,15 +12,18 @@ import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 from tqdm import tqdm
 
-# Modality search order matters: match T1c before T1!
-MODALITY_PATTERNS: List[Tuple[str, List[str]]] = [
-    ("t1c", [r"t1ce", r"t1c", r"t1_ce", r"t1-ce", r"t1_gd", r"t1gd", r"post[-_]?t1"]),
-    ("t1", [r"(?:^|[_\-])t1n?(?:[_\-.]|$)", r"t1"]),
-    ("t2", [r"(?:^|[_\-])t2w?(?:[_\-.]|$)", r"t2"]),
-    ("flair", [r"flair", r"t2f", r"t2_flair", r"t2-flair"]),
-]
+VOLUME_SHAPE = (240, 240, 155)
+TRAIN_COUNT = 457
+TEST_COUNT = 115
 
-MASK_PATTERNS: List[str] = [r"seg", r"mask", r"label", r"gt"]
+# Match complete modality tokens so that T2-FLAIR and T2f cannot become T2.
+MODALITY_PATTERNS = {
+    "label": r"seg|segmentation|mask|label|gt",
+    "flair": r"flair|t2f|t2[-_]flair",
+    "t1c": r"t1[-_]?(?:ce?|gd)|post[-_]?t1",
+    "t1": r"t1[nw]?",
+    "t2": r"t2w?",
+}
 
 
 def _is_nifti(path: Path) -> bool:
@@ -36,14 +38,9 @@ def _match_modality(filename: str) -> Optional[str]:
     elif stem.endswith(".nii"):
         stem = stem[:-4]
 
-    for mask_pat in MASK_PATTERNS:
-        if re.search(rf"(?:^|[_\-]){mask_pat}(?:[_\-]|$)", stem):
-            return "label"
-
-    for mod_name, patterns in MODALITY_PATTERNS:
-        for pat in patterns:
-            if re.search(pat, stem):
-                return mod_name
+    for key, pattern in MODALITY_PATTERNS.items():
+        if re.search(rf"(?:^|[-_.])(?:{pattern})(?:[-_.]|$)", stem):
+            return key
     return None
 
 
@@ -56,7 +53,9 @@ def resolve_case_files(case_dir: Path, require_label: bool = True) -> Dict[str, 
     found: Dict[str, str] = {}
     for file_path in nifti_files:
         key = _match_modality(file_path.name)
-        if key and key not in found:
+        if key in found:
+            raise ValueError(f"Ambiguous {key} in {case_dir}")
+        if key:
             found[key] = str(file_path)
 
     required = ["t1", "t1c", "t2", "flair"] + (["label"] if require_label else [])
@@ -69,7 +68,7 @@ def resolve_case_files(case_dir: Path, require_label: bool = True) -> Dict[str, 
 
     return {
         "image": [found["t1"], found["t1c"], found["t2"], found["flair"]],
-        **({"label": found["label"]} if "label" in found else {}),
+        **({"label": found["label"]} if require_label else {}),
     }
 
 
@@ -94,7 +93,7 @@ def resolve_data_root(data_root: str | Path) -> Path:
     if not root.exists():
         raise FileNotFoundError(f"Dataset root does not exist: {root}")
 
-    if any((root / name).is_dir() for name in TRAIN_DIR_CANDIDATES):
+    if any((root / name).is_dir() for name in TRAIN_DIR_CANDIDATES + TEST_DIR_CANDIDATES):
         return root
 
     queue: List[Tuple[Path, int]] = [(root, 0)]
@@ -103,18 +102,37 @@ def resolve_data_root(data_root: str | Path) -> Path:
         if depth >= 3:
             continue
         for sub in sorted(p for p in cur.iterdir() if p.is_dir()):
-            if any((sub / name).is_dir() for name in TRAIN_DIR_CANDIDATES):
+            if any((sub / name).is_dir() for name in TRAIN_DIR_CANDIDATES + TEST_DIR_CANDIDATES):
                 return sub
             queue.append((sub, depth + 1))
     return root
 
 
 def _extract_case_ids_from_csv(csv_path: Path) -> List[str]:
-    df = pd.read_csv(csv_path)
-    for col in ["case_id", "id", "Case_ID", "Subject_ID", "patient_id"]:
-        if col in df.columns:
-            return df[col].astype(str).tolist()
-    return df.iloc[:, 0].astype(str).tolist()
+    df = pd.read_csv(csv_path, dtype=str, keep_default_na=False)
+    col = next((c for c in df if c.lower() in {"case_id", "subject_id", "patient_id", "id"}), df.columns[0])
+    ids = df[col].tolist()
+    if not ids or len(set(ids)) != len(ids) or any(
+        not cid or cid != cid.strip() or cid in {".", ".."} or "/" in cid or "\\" in cid
+        for cid in ids
+    ):
+        raise ValueError(f"Invalid or duplicate case IDs in {csv_path}")
+    return ids
+
+
+def check_geometry(record: Dict, expected_shape=VOLUME_SHAPE):
+    """Check headers without decoding the MRI data."""
+    paths = list(record["image"])
+    if "label" in record:
+        paths.append(record["label"])
+    ref = nib.load(paths[0])
+    if ref.shape != expected_shape or not np.isfinite(ref.affine).all():
+        raise ValueError(f"Invalid input geometry for {record['case_id']}, expected {expected_shape}")
+    for path in paths[1:]:
+        image = nib.load(path)
+        if image.shape != ref.shape or not np.allclose(image.affine, ref.affine, atol=1e-5, rtol=0):
+            raise ValueError(f"Unaligned input {path}")
+    return ref
 
 
 def discover_train_cases(data_root: str | Path) -> List[Dict]:
@@ -141,7 +159,7 @@ def discover_train_cases(data_root: str | Path) -> List[Dict]:
     return records
 
 
-def discover_test_cases(data_root: str | Path) -> List[Dict]:
+def discover_test_cases(data_root: str | Path, *, require_manifest: bool = False) -> List[Dict]:
     """Discover all test cases ordered by test_case_ids.csv."""
     raw_root = Path(data_root)
     root = resolve_data_root(raw_root)
@@ -154,6 +172,8 @@ def discover_test_cases(data_root: str | Path) -> List[Dict]:
 
     if ids_csv.exists():
         case_ids = _extract_case_ids_from_csv(ids_csv)
+    elif require_manifest:
+        raise FileNotFoundError(ids_csv)
     else:
         print(f"Warning: test_case_ids.csv not found in {root}; using sorted test subdirectories.")
         case_ids = sorted([d.name for d in test_dir.iterdir() if d.is_dir()])
@@ -176,8 +196,15 @@ def inspect_dataset(data_root: str | Path) -> None:
         print(f"Resolved dataset root: {root}")
         print("Resolved entries:", [p.name for p in sorted(root.iterdir())])
 
-    train_cases = discover_train_cases(root)
-    test_cases = discover_test_cases(root)
+    train_cases = discover_train_cases(raw_root)
+    test_cases = discover_test_cases(raw_root, require_manifest=True)
+    if len(train_cases) != TRAIN_COUNT or len(test_cases) != TEST_COUNT:
+        raise ValueError(f"Expected {TRAIN_COUNT} train and {TEST_COUNT} test cases, "
+                         f"found {len(train_cases)} and {len(test_cases)}")
+    if {r["case_id"] for r in train_cases} & {r["case_id"] for r in test_cases}:
+        raise ValueError("Train and test case IDs overlap")
+    for record in tqdm(train_cases + test_cases, desc="Checking input geometry"):
+        check_geometry(record)
     print(f"Discovered {len(train_cases)} train cases and {len(test_cases)} test cases.")
 
     sample = train_cases[0]
@@ -199,7 +226,9 @@ def create_stratified_splits(
     records = discover_train_cases(data_root)
     rows = []
     for rec in tqdm(records, desc="Scanning training masks for stratified split"):
-        seg = np.asarray(nib.load(rec["label"]).dataobj, dtype=np.int16)
+        seg = np.asarray(nib.load(rec["label"]).dataobj)
+        if not np.isin(seg, [0, 1, 2, 3]).all():
+            raise ValueError(f"Invalid training labels in {rec['case_id']}")
         wt_vox = int(np.sum(seg > 0))
         tc_vox = int(np.sum((seg == 1) | (seg == 3)))
         et_vox = int(np.sum(seg == 3))
@@ -238,18 +267,18 @@ def load_fold_records(
 ) -> Tuple[List[Dict], List[Dict]]:
     """Return (train_records, val_records) for a given fold."""
     all_records = {r["case_id"]: r for r in discover_train_cases(data_root)}
-    splits_df = pd.read_csv(splits_csv)
-    splits_df["case_id"] = splits_df["case_id"].astype(str)
+    splits_df = pd.read_csv(splits_csv, dtype={"case_id": str}, keep_default_na=False)
+    ids = splits_df["case_id"]
+    if ids.duplicated().any() or set(ids) != set(all_records):
+        raise ValueError("Split must cover every training case exactly once")
 
     train_records = [
         all_records[cid]
         for cid in splits_df.loc[splits_df["fold"] != val_fold, "case_id"]
-        if cid in all_records
     ]
     val_records = [
         all_records[cid]
         for cid in splits_df.loc[splits_df["fold"] == val_fold, "case_id"]
-        if cid in all_records
     ]
     if not train_records or not val_records:
         raise RuntimeError(
