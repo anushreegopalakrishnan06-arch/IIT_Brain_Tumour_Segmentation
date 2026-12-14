@@ -73,12 +73,40 @@ def resolve_case_files(case_dir: Path, require_label: bool = True) -> Dict[str, 
     }
 
 
+TRAIN_DIR_CANDIDATES: List[str] = ["train", "Train", "training", "train_data"]
+TEST_DIR_CANDIDATES: List[str] = ["test_inputs", "test", "Test", "test_data"]
+
+
 def _find_subdir(root: Path, candidates: List[str]) -> Path:
     for name in candidates:
         p = root / name
         if p.exists() and p.is_dir():
             return p
-    raise FileNotFoundError(f"None of {candidates} found under {root}")
+    entries = [p.name for p in sorted(root.iterdir())] if root.is_dir() else []
+    raise FileNotFoundError(
+        f"None of {candidates} found under {root}. Existing entries: {entries}"
+    )
+
+
+def resolve_data_root(data_root: str | Path) -> Path:
+    """Resolve effective dataset root, unwrapping nested folders like 'participants/'."""
+    root = Path(data_root)
+    if not root.exists():
+        raise FileNotFoundError(f"Dataset root does not exist: {root}")
+
+    if any((root / name).is_dir() for name in TRAIN_DIR_CANDIDATES):
+        return root
+
+    queue: List[Tuple[Path, int]] = [(root, 0)]
+    while queue:
+        cur, depth = queue.pop(0)
+        if depth >= 3:
+            continue
+        for sub in sorted(p for p in cur.iterdir() if p.is_dir()):
+            if any((sub / name).is_dir() for name in TRAIN_DIR_CANDIDATES):
+                return sub
+            queue.append((sub, depth + 1))
+    return root
 
 
 def _extract_case_ids_from_csv(csv_path: Path) -> List[str]:
@@ -91,9 +119,14 @@ def _extract_case_ids_from_csv(csv_path: Path) -> List[str]:
 
 def discover_train_cases(data_root: str | Path) -> List[Dict]:
     """Discover all training cases from train_manifest.csv or train/ subdirectories."""
-    root = Path(data_root)
-    train_dir = _find_subdir(root, ["train", "Train", "training"])
+    raw_root = Path(data_root)
+    root = resolve_data_root(raw_root)
+    train_dir = _find_subdir(root, TRAIN_DIR_CANDIDATES)
     manifest_path = root / "train_manifest.csv"
+    if not manifest_path.exists() and raw_root != root:
+        alt_manifest = raw_root / "train_manifest.csv"
+        if alt_manifest.exists():
+            manifest_path = alt_manifest
 
     if manifest_path.exists():
         case_ids = _extract_case_ids_from_csv(manifest_path)
@@ -110,13 +143,21 @@ def discover_train_cases(data_root: str | Path) -> List[Dict]:
 
 def discover_test_cases(data_root: str | Path) -> List[Dict]:
     """Discover all test cases ordered by test_case_ids.csv."""
-    root = Path(data_root)
-    test_dir = _find_subdir(root, ["test_inputs", "test", "Test"])
+    raw_root = Path(data_root)
+    root = resolve_data_root(raw_root)
+    test_dir = _find_subdir(root, TEST_DIR_CANDIDATES)
     ids_csv = root / "test_case_ids.csv"
-    if not ids_csv.exists():
-        raise FileNotFoundError(f"test_case_ids.csv not found in {root}")
+    if not ids_csv.exists() and raw_root != root:
+        alt_csv = raw_root / "test_case_ids.csv"
+        if alt_csv.exists():
+            ids_csv = alt_csv
 
-    case_ids = _extract_case_ids_from_csv(ids_csv)
+    if ids_csv.exists():
+        case_ids = _extract_case_ids_from_csv(ids_csv)
+    else:
+        print(f"Warning: test_case_ids.csv not found in {root}; using sorted test subdirectories.")
+        case_ids = sorted([d.name for d in test_dir.iterdir() if d.is_dir()])
+
     records: List[Dict] = []
     for cid in case_ids:
         case_dir = test_dir / str(cid)
@@ -127,9 +168,13 @@ def discover_test_cases(data_root: str | Path) -> List[Dict]:
 
 def inspect_dataset(data_root: str | Path) -> None:
     """Print dataset diagnostics for verification before training."""
-    root = Path(data_root)
-    print(f"Dataset root: {root}")
-    print("Top-level entries:", [p.name for p in sorted(root.iterdir())])
+    raw_root = Path(data_root)
+    root = resolve_data_root(raw_root)
+    print(f"Dataset root: {raw_root}")
+    print("Top-level entries:", [p.name for p in sorted(raw_root.iterdir())])
+    if root != raw_root:
+        print(f"Resolved dataset root: {root}")
+        print("Resolved entries:", [p.name for p in sorted(root.iterdir())])
 
     train_cases = discover_train_cases(root)
     test_cases = discover_test_cases(root)
