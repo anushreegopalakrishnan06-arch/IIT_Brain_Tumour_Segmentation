@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import math
+import csv
+import hashlib
 import time
 from pathlib import Path
 from typing import Any, Dict
@@ -22,7 +24,8 @@ from src.losses.segmentation_loss import build_loss
 from src.metrics.competition_metrics import aggregate_case_metrics, evaluate_case
 from src.models.factory import build_model
 from src.postprocess import probs_to_labels
-from src.utils.tracking import ExperimentLogger, set_seed, utc_now_iso
+from src.utils.budget import TrainingBudget, BudgetReached
+from src.utils.tracking import ExperimentLogger, get_gpu_name, set_seed, utc_now_iso
 
 
 def build_cosine_warmup_scheduler(optimizer, warmup_epochs: int, total_epochs: int):
@@ -57,6 +60,7 @@ def validate_epoch(
     criterion: torch.nn.Module,
     device: torch.device,
     cfg: Dict[str, Any],
+    budget: TrainingBudget,
 ) -> Dict[str, float]:
     model.eval()
     target_mode = cfg["model"].get("target_mode", "regions")
@@ -68,6 +72,7 @@ def validate_epoch(
 
     with torch.no_grad():
         for batch in val_loader:
+            budget.check()
             images = batch["image"].to(device)
             labels = batch["label"].to(device)
 
@@ -95,11 +100,17 @@ def validate_epoch(
                 min_et_voxels=int(pp_cfg.get("min_et_voxels", 50)),
             )
             gt_mask = region_tensor_to_discrete_gt(labels[0], target_mode=target_mode)
-            case_metrics.append(evaluate_case(pred_mask, gt_mask, spacing=(1.0, 1.0, 1.0)))
+            case_metrics.append(evaluate_case(pred_mask, gt_mask, spacing=tuple(batch["spacing"][0].tolist())))
 
     summary = aggregate_case_metrics(case_metrics)
     summary["val_loss"] = float(np.mean(val_losses))
     return summary
+
+
+def save_checkpoint(state: dict, path: Path):
+    pending = path.with_suffix(".tmp")
+    torch.save(state, pending)
+    pending.replace(path)
 
 
 def main() -> None:
@@ -110,6 +121,7 @@ def main() -> None:
     parser.add_argument("--cache-dir", type=str, default=None, help="Override MONAI persistent cache dir.")
     parser.add_argument("--resume", action="store_true", help="Resume from outputs/<exp>/last.pt if present.")
     parser.add_argument("--inspect-only", action="store_true", help="Only inspect dataset and build splits.")
+    parser.add_argument("--prior-gpu-hours", type=float, help="Total previously used T4 hours, including interruptions")
     args = parser.parse_args()
 
     with open(args.config, "r", encoding="utf-8") as f:
@@ -125,14 +137,20 @@ def main() -> None:
     exp_dir.mkdir(parents=True, exist_ok=True)
 
     splits_csv = output_dir / "splits.csv"
-    if not splits_csv.exists():
+    if args.inspect_only or not splits_csv.exists():
+        started = time.monotonic()
         inspect_dataset(data_root)
+    if not splits_csv.exists():
         create_stratified_splits(
             data_root=data_root,
             output_csv=splits_csv,
             num_folds=int(cfg["data"].get("num_folds", 5)),
             seed=seed,
         )
+        with (output_dir / "preprocessing.csv").open("w", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["timestamp_utc", "inspection_and_split_sec"])
+            writer.writerow([utc_now_iso(), round(time.monotonic() - started, 3)])
 
     if args.inspect_only:
         return
@@ -145,11 +163,14 @@ def main() -> None:
     crop_fg = bool(cfg["preprocessing"].get("crop_foreground", True))
     norm_nz = bool(cfg["preprocessing"].get("normalize_nonzero", True))
 
-    cache_root = Path(args.cache_dir or cfg["data"].get("cache_dir", output_dir / "cache"))
-    train_cache = cache_root / f"train_fold{val_fold}_{target_mode}"
-    val_cache = cache_root / f"val_fold{val_fold}_{target_mode}"
-    train_cache.mkdir(parents=True, exist_ok=True)
-    val_cache.mkdir(parents=True, exist_ok=True)
+    import nibabel as nib
+    for record in val_records:
+        record["spacing"] = np.asarray(nib.load(record["label"]).header.get_zooms()[:3], dtype=np.float32)
+
+    cache_root = Path(args.cache_dir) if args.cache_dir else None
+    cache_key = f"fold{val_fold}_{target_mode}_{crop_fg}_{norm_nz}"
+    train_cache = cache_root / f"train_{cache_key}" if cache_root else None
+    val_cache = cache_root / f"val_{cache_key}" if cache_root else None
 
     base_tf = get_base_preprocess_transforms(
         target_mode=target_mode,
@@ -167,13 +188,13 @@ def main() -> None:
 
     train_ds = PersistentDataset(
         data=train_records,
-        transform=Compose([base_tf, aug_tf]),
-        cache_dir=str(train_cache),
+        transform=Compose([*base_tf.transforms, *aug_tf.transforms]),
+        cache_dir=train_cache,
     )
     val_ds = PersistentDataset(
         data=val_records,
         transform=base_tf,
-        cache_dir=str(val_cache),
+        cache_dir=val_cache,
     )
 
     num_workers = int(cfg["data"].get("num_workers", 2))
@@ -194,10 +215,13 @@ def main() -> None:
     )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    tcfg = cfg["training"]
+    budget = TrainingBudget(output_dir, float(tcfg.get("max_gpu_hours", 8.5)),
+                            get_gpu_name(), args.prior_gpu_hours)
+    split_hash = hashlib.sha256(splits_csv.read_bytes()).hexdigest()
     model = build_model(cfg).to(device)
     criterion = build_loss(cfg)
 
-    tcfg = cfg["training"]
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=float(tcfg.get("lr", 3e-4)),
@@ -220,12 +244,15 @@ def main() -> None:
 
     start_epoch = 1
     best_dice = -1.0
-    cumulative_gpu_hours = 0.0
     last_ckpt_path = exp_dir / "last.pt"
     best_ckpt_path = exp_dir / "best_model.pt"
 
+    if last_ckpt_path.exists() and not args.resume:
+        raise ValueError("Existing checkpoint found. Use --resume to preserve this run.")
     if args.resume and last_ckpt_path.exists():
-        ckpt = torch.load(last_ckpt_path, map_location=device, weights_only=False)
+        ckpt = torch.load(last_ckpt_path, map_location="cpu", weights_only=True)
+        if ckpt["config"] != cfg or ckpt.get("split_hash") != split_hash:
+            raise ValueError("Configuration or split changed. Use the original run files to resume.")
         model.load_state_dict(ckpt["model_state"])
         optimizer.load_state_dict(ckpt["optimizer_state"])
         scheduler.load_state_dict(ckpt["scheduler_state"])
@@ -233,12 +260,16 @@ def main() -> None:
             scaler.load_state_dict(ckpt["scaler_state"])
         start_epoch = int(ckpt["epoch"]) + 1
         best_dice = float(ckpt.get("best_dice", -1.0))
-        cumulative_gpu_hours = float(ckpt.get("cumulative_gpu_hours", 0.0))
+        budget.prior = max(budget.prior, float(ckpt["cumulative_gpu_hours"]))
+        del ckpt
         print(
             f"Resumed from {last_ckpt_path} at epoch {start_epoch} "
-            f"(best_dice={best_dice:.4f}, cumulative_gpu_hours={cumulative_gpu_hours:.3f}h)"
+            f"(best_dice={best_dice:.4f}, cumulative_gpu_hours={budget.prior:.3f}h)"
         )
 
+    if start_epoch > total_epochs or budget.prior >= budget.cap:
+        print("Training already complete or budget exhausted.")
+        return
     logger = ExperimentLogger(
         exp_dir=exp_dir,
         cfg=cfg,
@@ -246,37 +277,51 @@ def main() -> None:
         use_wandb=bool(tcfg.get("use_wandb", False)),
     )
 
-    max_gpu_hours = float(tcfg.get("max_gpu_hours", 8.5))
     grad_accum = int(tcfg.get("grad_accum_steps", 1))
     grad_clip = float(tcfg.get("grad_clip_norm", 1.0))
     val_interval = int(tcfg.get("val_interval", 5))
 
-    session_start = time.time()
+    budget.start()
     last_completed_epoch = start_epoch - 1
 
     try:
         for epoch in range(start_epoch, total_epochs + 1):
-            if cumulative_gpu_hours >= max_gpu_hours:
-                print(
-                    f"[Budget Guard] Reached {cumulative_gpu_hours:.3f}h >= {max_gpu_hours:.3f}h limit. "
-                    "Stopping cleanly."
-                )
-                break
-
-            ep_start = time.time()
+            budget.check()
+            ep_start = time.monotonic()
+            epoch_lr = optimizer.param_groups[0]["lr"]
+            # Repeat the same shuffle and random transforms after an epoch-boundary restart.
+            set_seed(seed + epoch)
+            train_ds.transform.set_random_state(seed=seed + epoch)
             model.train()
             optimizer.zero_grad(set_to_none=True)
             running_loss = 0.0
             num_steps = 0
+            patch_dice = 0.0
 
             pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{total_epochs}", leave=False)
             for step_idx, batch in enumerate(pbar):
+                budget.check()
                 images = batch["image"].to(device)
                 labels = batch["label"].to(device)
 
                 with torch.amp.autocast(device_type=device.type, enabled=use_amp):
                     preds = model(images)
-                    loss = criterion(preds, labels) / grad_accum
+                    group_size = min(grad_accum, len(train_loader) - step_idx // grad_accum * grad_accum)
+                    loss = criterion(preds, labels) / group_size
+
+                with torch.no_grad():
+                    main_head = preds[0] if isinstance(preds, (list, tuple)) else preds
+                    if main_head.ndim == 6:
+                        main_head = main_head[:, 0]
+                    if target_mode == "regions":
+                        pred = main_head > 0
+                        truth = labels > 0.5
+                    else:
+                        pred = main_head.argmax(1, keepdim=True) > 0
+                        truth = labels > 0
+                    dims = (2, 3, 4)
+                    patch_dice += ((2 * (pred & truth).sum(dims) + 1e-6) /
+                                   (pred.sum(dims) + truth.sum(dims) + 1e-6)).mean().item()
 
                 scaler.scale(loss).backward()
 
@@ -288,7 +333,7 @@ def main() -> None:
                     scaler.update()
                     optimizer.zero_grad(set_to_none=True)
 
-                running_loss += float(loss.item() * grad_accum)
+                running_loss += float(loss.item() * group_size)
                 num_steps += 1
                 pbar.set_postfix(loss=f"{running_loss / num_steps:.4f}")
 
@@ -296,8 +341,8 @@ def main() -> None:
             train_loss = running_loss / max(1, num_steps)
 
             val_metrics: Dict[str, Any] = {}
-            if epoch % val_interval == 0 or epoch == total_epochs:
-                val_metrics = validate_epoch(model, val_loader, inferer, criterion, device, cfg)
+            if epoch == 1 or epoch % val_interval == 0 or epoch == total_epochs:
+                val_metrics = validate_epoch(model, val_loader, inferer, criterion, device, cfg, budget)
                 val_dice_mean = val_metrics["dice_mean"]
                 print(
                     f"Epoch {epoch:03d} | train_loss={train_loss:.4f} | val_loss={val_metrics['val_loss']:.4f} | "
@@ -308,7 +353,7 @@ def main() -> None:
 
                 if val_dice_mean > best_dice:
                     best_dice = val_dice_mean
-                    torch.save(
+                    save_checkpoint(
                         {
                             "epoch": epoch,
                             "model_state": model.state_dict(),
@@ -316,7 +361,7 @@ def main() -> None:
                             "seed": seed,
                             "best_dice": best_dice,
                             "val_metrics": val_metrics,
-                            "cumulative_gpu_hours": cumulative_gpu_hours,
+                            "cumulative_gpu_hours": budget.hours(),
                         },
                         best_ckpt_path,
                     )
@@ -324,8 +369,7 @@ def main() -> None:
             else:
                 print(f"Epoch {epoch:03d} | train_loss={train_loss:.4f} | lr={optimizer.param_groups[0]['lr']:.2e}")
 
-            ep_duration = time.time() - ep_start
-            cumulative_gpu_hours += ep_duration / 3600.0
+            ep_duration = time.monotonic() - ep_start
             last_completed_epoch = epoch
 
             logger.log_epoch(
@@ -335,8 +379,9 @@ def main() -> None:
                     "session_id": logger.session_id,
                     "gpu_name": logger.gpu_name,
                     "epoch_duration_sec": round(ep_duration, 2),
-                    "cumulative_gpu_hours": round(cumulative_gpu_hours, 5),
-                    "lr": optimizer.param_groups[0]["lr"],
+                    "cumulative_gpu_hours": round(budget.hours(), 7),
+                    "lr": epoch_lr,
+                    "train_patch_dice": round(patch_dice / num_steps, 5),
                     "train_loss": round(train_loss, 5),
                     "val_loss": round(val_metrics["val_loss"], 5) if val_metrics else "",
                     "val_dice_wt": round(val_metrics["dice_wt"], 5) if val_metrics else "",
@@ -351,29 +396,33 @@ def main() -> None:
                 }
             )
 
-            torch.save(
+            save_checkpoint(
                 {
                     "epoch": epoch,
                     "model_state": model.state_dict(),
+                    "split_hash": split_hash,
                     "optimizer_state": optimizer.state_dict(),
                     "scheduler_state": scheduler.state_dict(),
                     "scaler_state": scaler.state_dict(),
                     "config": cfg,
                     "seed": seed,
                     "best_dice": best_dice,
-                    "cumulative_gpu_hours": cumulative_gpu_hours,
+                    "cumulative_gpu_hours": budget.hours(),
                 },
                 last_ckpt_path,
             )
+    except BudgetReached as exc:
+        print(f"{exc}. Retaining the last complete epoch.")
     finally:
-        session_duration = time.time() - session_start
+        session_duration = budget.elapsed()
         logger.log_session(
             duration_sec=session_duration,
-            cumulative_gpu_hours=cumulative_gpu_hours,
+            cumulative_gpu_hours=budget.hours(),
             start_epoch=start_epoch,
             end_epoch=last_completed_epoch,
             best_val_dice_mean=best_dice,
         )
+        budget.finish()
         logger.close()
 
 

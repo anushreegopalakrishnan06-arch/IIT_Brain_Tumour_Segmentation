@@ -3,16 +3,12 @@ experiment_name: "dynunet_regions_fold0"
 seed: 42
 
 data:
-  data_root: ""  # Set via CLI --data-root or KAGGLE_DATA_ROOT env var
-  splits_csv: "outputs/splits.csv"
   num_folds: 5
   val_fold: 0
-  cache_dir: "outputs/cache"
-  cache_rate: 1.0  # Use PersistentDataset or CacheDataset in Colab local SSD
   num_workers: 2
 
 preprocessing:
-  patch_size: [128, 128, 128]
+  patch_size: [96, 96, 96]
   samples_per_volume: 2
   pos_sample_weight: 2.0
   neg_sample_weight: 1.0
@@ -29,15 +25,15 @@ model:
 
 training:
   epochs: 180
-  batch_size: 2
-  grad_accum_steps: 2  # Effective batch size = 4
+  batch_size: 1
+  grad_accum_steps: 2  # Two patches per case, four per full update
   amp: true
   optimizer: "adamw"
   lr: 3.0e-4
   weight_decay: 1.0e-4
   scheduler: "cosine"
   warmup_epochs: 10
-  val_interval: 5
+  val_interval: 1
   grad_clip_norm: 1.0
   max_gpu_hours: 8.5  # Safety cap under the 9.0 T4 GPU-hour competition limit
   use_wandb: false
@@ -48,8 +44,8 @@ loss:
   ds_weights: [1.0, 0.5, 0.25]
 
 inference:
-  sw_roi_size: [128, 128, 128]
-  sw_batch_size: 4
+  sw_roi_size: [96, 96, 96]
+  sw_batch_size: 1
   sw_overlap: 0.5
   tta_flips: true
 
