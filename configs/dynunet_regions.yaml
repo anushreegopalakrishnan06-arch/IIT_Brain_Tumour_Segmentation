@@ -1,0 +1,61 @@
+# Pixels to Prognosis - Baseline 3D DynUNet (nnU-Net style, trained from scratch)
+experiment_name: "dynunet_regions_fold0"
+seed: 42
+
+data:
+  data_root: ""  # Set via CLI --data-root or KAGGLE_DATA_ROOT env var
+  splits_csv: "outputs/splits.csv"
+  num_folds: 5
+  val_fold: 0
+  cache_dir: "outputs/cache"
+  cache_rate: 1.0  # Use PersistentDataset or CacheDataset in Colab local SSD
+  num_workers: 2
+
+preprocessing:
+  patch_size: [128, 128, 128]
+  samples_per_volume: 2
+  pos_sample_weight: 2.0
+  neg_sample_weight: 1.0
+  crop_foreground: true
+  normalize_nonzero: true
+
+model:
+  name: "dynunet"  # "dynunet" or "segresnet"
+  in_channels: 4   # T1, T1c, T2, FLAIR
+  target_mode: "regions"  # "regions" -> [WT, TC, ET] (3 channels) | "multiclass" -> [BG, NCR, ED, ET] (4 channels)
+  deep_supervision: true
+  filters: [32, 64, 128, 256, 320]
+  dropout: 0.0
+
+training:
+  epochs: 180
+  batch_size: 2
+  grad_accum_steps: 2  # Effective batch size = 4
+  amp: true
+  optimizer: "adamw"
+  lr: 3.0e-4
+  weight_decay: 1.0e-4
+  scheduler: "cosine"
+  warmup_epochs: 10
+  val_interval: 5
+  grad_clip_norm: 1.0
+  max_gpu_hours: 8.5  # Safety cap under the 9.0 T4 GPU-hour competition limit
+  use_wandb: false
+
+loss:
+  dice_weight: 1.0
+  ce_weight: 1.0
+  ds_weights: [1.0, 0.5, 0.25]
+
+inference:
+  sw_roi_size: [128, 128, 128]
+  sw_batch_size: 4
+  sw_overlap: 0.5
+  tta_flips: true
+
+postprocess:
+  wt_thresh: 0.50
+  tc_thresh: 0.50
+  et_thresh: 0.50
+  min_wt_cc_voxels: 150
+  min_et_voxels: 50

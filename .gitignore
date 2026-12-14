@@ -1,0 +1,21 @@
+# Python / OS
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Data & large artifacts (never commit competition data or large weights!)
+data/
+outputs/
+runs/
+*.nii
+*.nii.gz
+*.pt
+*.pth
+*.zip
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
