@@ -51,6 +51,10 @@ class ExperimentLogger:
         "train_loss",
         "train_patch_dice",
         "val_loss",
+        "val_score_85",
+        "val_score_wt",
+        "val_score_tc",
+        "val_score_et",
         "val_dice_wt",
         "val_dice_tc",
         "val_dice_et",
@@ -74,7 +78,7 @@ class ExperimentLogger:
         "config_path",
         "start_epoch",
         "end_epoch",
-        "best_val_dice_mean",
+        "selected_val_dice_mean",
     ]
 
     def __init__(
@@ -136,6 +140,7 @@ class ExperimentLogger:
         if row.get("val_dice_mean", "") != "":
             for key, tb_tag in [
                 ("val_loss", "loss/val"),
+                ("val_score_85", "val/score_85"),
                 ("val_dice_wt", "val_dice/WT"),
                 ("val_dice_tc", "val_dice/TC"),
                 ("val_dice_et", "val_dice/ET"),

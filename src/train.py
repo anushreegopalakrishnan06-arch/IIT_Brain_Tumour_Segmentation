@@ -244,6 +244,7 @@ def main() -> None:
 
     start_epoch = 1
     best_dice = -1.0
+    best_rank = (-1.0, -1.0)
     last_ckpt_path = exp_dir / "last.pt"
     best_ckpt_path = exp_dir / "best_model.pt"
 
@@ -260,6 +261,7 @@ def main() -> None:
             scaler.load_state_dict(ckpt["scaler_state"])
         start_epoch = int(ckpt["epoch"]) + 1
         best_dice = float(ckpt.get("best_dice", -1.0))
+        best_rank = tuple(ckpt["best_rank"])
         budget.prior = max(budget.prior, float(ckpt["cumulative_gpu_hours"]))
         del ckpt
         print(
@@ -348,10 +350,12 @@ def main() -> None:
                     f"Epoch {epoch:03d} | train_loss={train_loss:.4f} | val_loss={val_metrics['val_loss']:.4f} | "
                     f"WT={val_metrics['dice_wt']:.4f} TC={val_metrics['dice_tc']:.4f} ET={val_metrics['dice_et']:.4f} "
                     f"(Mean={val_dice_mean:.4f}) | LesionSens={val_metrics['lesion_sensitivity']:.3f} "
-                    f"FP={val_metrics['fp_vol_cm3']:.2f}cm3"
+                    f"FP={val_metrics['fp_vol_cm3']:.2f}cm3 | Score={val_metrics['score_85']:.3f}/85"
                 )
 
-                if val_dice_mean > best_dice:
+                rank = (val_metrics["score_85"], val_metrics["score_et"])
+                if rank > best_rank:
+                    best_rank = rank
                     best_dice = val_dice_mean
                     save_checkpoint(
                         {
@@ -360,6 +364,7 @@ def main() -> None:
                             "config": cfg,
                             "seed": seed,
                             "best_dice": best_dice,
+                            "best_rank": best_rank,
                             "val_metrics": val_metrics,
                             "cumulative_gpu_hours": budget.hours(),
                         },
@@ -383,6 +388,9 @@ def main() -> None:
                     "lr": epoch_lr,
                     "train_patch_dice": round(patch_dice / num_steps, 5),
                     "train_loss": round(train_loss, 5),
+                    "val_score_85": round(val_metrics["score_85"], 6) if val_metrics else "",
+                    **{f"val_score_{reg}": round(val_metrics[f"score_{reg}"], 6)
+                       for reg in ("wt", "tc", "et") if val_metrics},
                     "val_loss": round(val_metrics["val_loss"], 5) if val_metrics else "",
                     "val_dice_wt": round(val_metrics["dice_wt"], 5) if val_metrics else "",
                     "val_dice_tc": round(val_metrics["dice_tc"], 5) if val_metrics else "",
@@ -407,6 +415,7 @@ def main() -> None:
                     "config": cfg,
                     "seed": seed,
                     "best_dice": best_dice,
+                    "best_rank": best_rank,
                     "cumulative_gpu_hours": budget.hours(),
                 },
                 last_ckpt_path,

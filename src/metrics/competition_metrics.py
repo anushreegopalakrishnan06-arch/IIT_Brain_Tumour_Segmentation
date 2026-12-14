@@ -106,6 +106,14 @@ def compute_lesion_metrics(
     }
 
 
+REGION_POINTS = {"wt": 20, "tc": 20, "et": 25}
+
+
+def hd_score(distance_mm: float) -> float:
+    """A one-sided empty region has infinite distance and scores zero."""
+    return 1.0 - min(distance_mm, 100.0) / 100.0
+
+
 def evaluate_case(
     pred_mask: np.ndarray,
     gt_mask: np.ndarray,
@@ -121,9 +129,15 @@ def evaluate_case(
         hd = compute_hd95_mm(pred_regs[reg], gt_regs[reg], spacing=spacing)
         out[f"dice_{reg.lower()}"] = d
         out[f"hd95_{reg.lower()}"] = hd
+        out[f"hd_score_{reg.lower()}"] = hd_score(hd)
+        out[f"score_{reg.lower()}"] = 0.7 * d + 0.3 * hd_score(hd)
 
     out["dice_mean"] = float((out["dice_wt"] + out["dice_tc"] + out["dice_et"]) / 3.0)
     out.update(compute_lesion_metrics(pred_regs["WT"], gt_regs["WT"], spacing=spacing))
+    out["score_85"] = (
+        sum(points * out[f"score_{reg}"] for reg, points in REGION_POINTS.items())
+        + out["lesion_sens_score_10"] + out["fp_score_10"]
+    )
     return out
 
 
@@ -142,6 +156,9 @@ def aggregate_case_metrics(case_metrics: List[Dict[str, float]]) -> Dict[str, fl
         "lesion_sens_score_10",
         "fp_vol_cm3",
         "fp_score_10",
+        "score_85",
+        *(f"hd_score_{r}" for r in REGION_POINTS),
+        *(f"score_{r}" for r in REGION_POINTS),
     ]
     for k in scalar_keys:
         summary[k] = float(np.mean([m[k] for m in case_metrics]))

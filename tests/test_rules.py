@@ -91,3 +91,23 @@ def test_budget_persists_interrupted_time(tmp_path, monkeypatch):
         TrainingBudget(tmp_path, 9.1, "Tesla T4")
     with pytest.raises(ValueError):
         TrainingBudget(tmp_path, 8.5, "Tesla P100")
+
+
+def test_official_scoring_is_per_case():
+    from src.metrics.competition_metrics import aggregate_case_metrics, hd_score
+
+    assert hd_score(25) == .75 and hd_score(120) == hd_score(float("inf")) == 0
+    gt = np.zeros((8, 8, 8), dtype=np.uint8)
+    gt[1, 1, 1] = 3
+    pred = gt.copy()
+    perfect = evaluate_case(pred, gt)
+    assert perfect["score_85"] == 85
+    pred[1, 1, 1] = 1
+    missed = evaluate_case(pred, gt)
+    assert missed["score_85"] == 60 and missed["score_et"] == 0
+    assert aggregate_case_metrics([perfect, missed])["score_85"] == 72.5
+    pred[:] = 0
+    pred[2, 1, 1] = 3
+    shifted = evaluate_case(pred, gt, (25., 1., 1.))
+    assert shifted["score_et"] == pytest.approx(.3 * .75)
+    assert shifted["score_85"] == pytest.approx(65 * .3 * .75 + 9.975)
