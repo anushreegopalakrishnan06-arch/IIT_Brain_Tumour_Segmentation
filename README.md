@@ -10,7 +10,7 @@ Segment glioma in four co-registered 3D MRI scans with a randomly initialized re
 
 1. Accept the [Pixels to Prognosis rules](https://www.kaggle.com/competitions/pixels-to-prognosis/rules) with your Kaggle account.
 2. In [Colab](https://colab.research.google.com/), upload [the self-contained notebook](notebooks/colab_train_pipeline.ipynb). Select **Runtime → Change runtime type → T4 GPU**.
-3. Create a Kaggle API token in Kaggle Settings. Save it in the Colab **Secrets** panel as `KAGGLE_API_TOKEN` with notebook access. Keep it out of code, outputs and Git. Legacy username/key secrets are also supported.
+3. Create a Kaggle API token in Kaggle Settings. Save it in the Colab **Secrets** panel as `KAGGLE_API_TOKEN` with notebook access. Keep it out of code, outputs and Git. For a custom secret name, set `TOKEN_SECRET_NAME` in the first cell to the name only. Legacy username/key secrets are also supported.
 4. For a fresh run leave `PRIOR_GPU_HOURS = None`. Run the cells in order. Authorize Drive for checkpoints. Check the official dataset README and available VM disk space before training. The notebook downloads only the competition files, checks the 457 training and 115 test cases and builds a fixed split.
 5. Keep **MyDrive/PixelsToPrognosis_T4/private** through all sessions. After training, the last cells evaluate the best checkpoint, create plots, predict the test set and stage **MyDrive/PixelsToPrognosis_T4/export/dataset**. If this folder already exists, keep the old export separately before creating another one.
 

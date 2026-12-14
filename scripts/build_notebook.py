@@ -55,6 +55,8 @@ def build():
     # Leave unset on the first run and on normal resumes.
     # After a hard disconnect enter TOTAL hours used, including unlogged time, once.
     PRIOR_GPU_HOURS = None
+    # Colab secret NAME only. Never put a credential in a notebook cell.
+    TOKEN_SECRET_NAME = "KAGGLE_API_TOKEN"
     """)
     cell("%%writefile requirements.txt\n" + (ROOT / "requirements.txt").read_text())
     cell("""
@@ -84,15 +86,35 @@ def build():
         OUT = Path("/content/drive/MyDrive/PixelsToPrognosis_T4/private")
         EXPORT = OUT.parent / "export"
 
+        def read_secret(name):
+            parts = set(userdata.get(name).split())
+            if len(parts) != 1:
+                raise ValueError(f"Store one value in Colab Secrets for {name}.")
+            value = parts.pop()
+            if not value.isascii() or not value.isprintable():
+                raise ValueError(f"Check the format of {name} in Colab Secrets.")
+            return value
+
         def download():
             try:
-                os.environ["KAGGLE_API_TOKEN"] = userdata.get("KAGGLE_API_TOKEN")
-            except userdata.SecretNotFoundError:
-                os.environ["KAGGLE_USERNAME"] = userdata.get("KAGGLE_USERNAME")
-                os.environ["KAGGLE_KEY"] = userdata.get("KAGGLE_KEY")
-            try:
-                import kagglehub
-                return Path(kagglehub.competition_download("pixels-to-prognosis"))
+                try:
+                    token = read_secret(TOKEN_SECRET_NAME)
+                except userdata.SecretNotFoundError:
+                    os.environ["KAGGLE_USERNAME"] = read_secret("KAGGLE_USERNAME")
+                    os.environ["KAGGLE_KEY"] = read_secret("KAGGLE_KEY")
+                else:
+                    if not token.startswith("KGAT_"):
+                        raise ValueError("Expected a Kaggle API token. Check the selected secret.")
+                    os.environ["KAGGLE_API_TOKEN"] = token
+                try:
+                    import kagglehub
+                    return Path(kagglehub.competition_download("pixels-to-prognosis"))
+                except Exception as exc:
+                    # HTTP exception messages can echo Authorization headers.
+                    status = getattr(getattr(exc, "response", None), "status_code", None)
+                    code = status if isinstance(status, int) else "unknown"
+                    raise RuntimeError(f"Kaggle download failed ({type(exc).__name__}, HTTP {code}). "
+                                       "Check notebook access, credentials and competition rules.") from None
             finally:
                 for name in ("KAGGLE_API_TOKEN", "KAGGLE_USERNAME", "KAGGLE_KEY"):
                     os.environ.pop(name, None)
