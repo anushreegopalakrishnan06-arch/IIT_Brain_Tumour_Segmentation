@@ -11,7 +11,7 @@ import pytest
 import torch
 import yaml
 
-from src import evaluate, infer, submission, train
+from src import bundle, evaluate, infer, submission, train
 from src.data import dataset
 from src.data.transforms import get_base_preprocess_transforms, load_and_preprocess_for_inference
 from src.losses.segmentation_loss import build_loss
@@ -98,3 +98,22 @@ def test_pipeline(inputs, monkeypatch):
     run_cli(monkeypatch, submission, "--data-root", inputs, "--zip", archive)
     with zipfile.ZipFile(archive) as z:
         assert z.namelist() == ["004.nii.gz"]
+
+    # Real CPU sessions must be rejected. Exercise the T4 branch with isolated test metadata.
+    destination = inputs / "dataset"
+    with pytest.raises(ValueError, match="T4"):
+        bundle.stage(inputs, exp, destination)
+    sessions = pd.read_csv(exp / "sessions.csv")
+    sessions["gpu_name"] = "Test T4"
+    sessions.to_csv(exp / "sessions.csv", index=False)
+    bundle.stage(inputs, exp, destination)
+    assert {p.name for p in destination.iterdir()} == {
+        "best_model.pt", "epochs.csv", "sessions.csv", "configuration.csv",
+        "preprocessing.csv", "inference.csv", "predictions.zip", "validation_summary.csv"
+    }
+    with pytest.raises(ValueError, match="empty dataset"):
+        bundle.stage(inputs, exp, destination)
+    with archive.open("ab") as f:
+        f.write(b"changed")
+    with pytest.raises(ValueError, match="changed"):
+        bundle.stage(inputs, exp, inputs / "new")

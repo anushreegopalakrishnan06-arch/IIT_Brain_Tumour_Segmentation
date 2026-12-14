@@ -15,7 +15,7 @@ from monai.inferers import SlidingWindowInferer
 from tqdm import tqdm
 
 from src.data.dataset import check_geometry, discover_test_cases
-from src.submission import submission_cases, verify_submission_zip
+from src.submission import file_digest, submission_cases, verify_submission_zip
 from src.data.transforms import load_and_preprocess_for_inference
 from src.evaluate import predict_with_tta
 from src.models.factory import build_model
@@ -136,9 +136,11 @@ def main() -> None:
     with (out_dir / "inference.csv").open("w", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(["cases", "device", "duration_sec", "tta", "wt_thresh", "tc_thresh",
-                         "et_thresh", "min_wt_cc_voxels", "min_et_voxels"])
+                         "et_thresh", "min_wt_cc_voxels", "min_et_voxels",
+                         "checkpoint_sha256", "archive_sha256"])
         writer.writerow([len(test_cases), torch.cuda.get_device_name() if device.type == "cuda" else "CPU",
-                         round(duration, 3), use_tta, wt_thresh, tc_thresh, et_thresh, min_wt_cc, min_et_vox])
+                         round(duration, 3), use_tta, wt_thresh, tc_thresh, et_thresh, min_wt_cc, min_et_vox,
+                         ",".join(map(file_digest, args.checkpoints)), file_digest(zip_path)])
     print(f"Submission archive ready: {zip_path}")
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import zipfile
 from pathlib import Path
 
@@ -11,6 +12,14 @@ import nibabel as nib
 import numpy as np
 
 from src.data.dataset import TEST_COUNT, VOLUME_SHAPE, check_geometry, discover_test_cases
+
+
+def file_digest(path: str | Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def submission_cases(root: str | Path):

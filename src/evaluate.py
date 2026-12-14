@@ -19,6 +19,7 @@ from src.data.transforms import load_and_preprocess_for_inference
 from src.metrics.competition_metrics import aggregate_case_metrics, compute_dice, compute_lesion_metrics, evaluate_case, extract_regions
 from src.models.factory import build_model
 from src.postprocess import probs_to_labels
+from src.submission import file_digest
 
 
 def predict_with_tta(
@@ -173,6 +174,7 @@ def main() -> None:
     print("\nWorst 5 cases (for Technical Report failure analysis):")
     print(df[["case_id", "dice_wt", "dice_tc", "dice_et", "hd95_et", "fp_vol_cm3"]].head(5).to_string(index=False))
 
+    summary["checkpoint_sha256"] = file_digest(args.checkpoint)
     pd.DataFrame([summary]).to_csv(out_dir / "validation_summary.csv", index=False)
     if args.tune_postprocess:
         wt, et, threshold = max(trials, key=trials.get)

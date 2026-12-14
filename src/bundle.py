@@ -8,7 +8,7 @@ import pandas as pd
 import torch
 import yaml
 
-from src.submission import submission_cases, verify_submission_zip
+from src.submission import file_digest, submission_cases, verify_submission_zip
 
 
 def stage(data_root: Path, run: Path, destination: Path):
@@ -26,6 +26,13 @@ def stage(data_root: Path, run: Path, destination: Path):
         raise RuntimeError("Resolve interrupted or active training before packaging")
     if destination.exists() and any(destination.iterdir()):
         raise ValueError("Choose a new empty dataset directory to avoid stale or private files")
+    inference = pd.read_csv(submission / "inference.csv").iloc[0]
+    evaluation = pd.read_csv(run / "eval" / "validation_summary.csv").iloc[0]
+    digest = file_digest(run / "best_model.pt")
+    if inference.checkpoint_sha256 != digest or evaluation.checkpoint_sha256 != digest:
+        raise ValueError("Rerun evaluation and inference with the selected checkpoint")
+    if inference.archive_sha256 != file_digest(submission / "predictions.zip"):
+        raise ValueError("Prediction archive changed since inference")
     checkpoint = torch.load(sources[0], map_location="cpu", weights_only=True)
     cfg = yaml.safe_load((run / "config_resolved.yaml").read_text())
     if cfg != checkpoint["config"]:

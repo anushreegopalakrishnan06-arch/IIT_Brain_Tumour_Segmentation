@@ -111,3 +111,17 @@ def test_official_scoring_is_per_case():
     shifted = evaluate_case(pred, gt, (25., 1., 1.))
     assert shifted["score_et"] == pytest.approx(.3 * .75)
     assert shifted["score_85"] == pytest.approx(65 * .3 * .75 + 9.975)
+
+
+def test_full_size_nifti_geometry(tmp_path):
+    shape = (240, 240, 155)
+    affine = np.diag([-1., -1., 1., 1.])
+    affine[:3, 3] = [112., 87., -77.]
+    image = nib.Nifti1Image(np.zeros(shape, np.uint8), affine)
+    ref = tmp_path / "scan.nii.gz"
+    nib.save(image, ref)
+    records = [{"case_id": "00001", "image": [str(ref)] * 4}]
+    archive = tmp_path / "predictions.zip"
+    with zipfile.ZipFile(archive, "w") as f:
+        f.writestr("00001.nii.gz", gzip.compress(image.to_bytes()))
+    submission.verify_submission_zip(archive, records)
