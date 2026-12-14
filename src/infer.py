@@ -4,42 +4,22 @@ from __future__ import annotations
 
 import argparse
 import zipfile
+import time
+import csv
 from pathlib import Path
-from typing import List
 
 import nibabel as nib
 import numpy as np
-import pandas as pd
 import torch
 from monai.inferers import SlidingWindowInferer
 from tqdm import tqdm
 
-from src.data.dataset import discover_test_cases
+from src.data.dataset import check_geometry, discover_test_cases
+from src.submission import submission_cases, verify_submission_zip
 from src.data.transforms import load_and_preprocess_for_inference
 from src.evaluate import predict_with_tta
 from src.models.factory import build_model
 from src.postprocess import probs_to_labels
-
-
-def verify_submission_zip(zip_path: Path, expected_case_ids: List[str]) -> None:
-    """Strictly verify predictions.zip structure, filenames, shapes, and label values."""
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        names = zf.namelist()
-        # Check flat structure (no folders)
-        nested = [n for n in names if "/" in n or "\\" in n]
-        if nested:
-            raise AssertionError(f"Zip contains subfolders (not allowed): {nested[:5]}")
-
-        expected_files = {f"{cid}.nii.gz" for cid in expected_case_ids}
-        actual_files = set(names)
-        missing = expected_files - actual_files
-        extra = actual_files - expected_files
-        if missing:
-            raise AssertionError(f"Missing {len(missing)} test cases in zip: {sorted(missing)[:5]}")
-        if extra:
-            raise AssertionError(f"Unexpected {len(extra)} extra files in zip: {sorted(extra)[:5]}")
-
-    print(f"Verified zip archive structure: {len(expected_files)} flat .nii.gz files matched 1:1.")
 
 
 def main() -> None:
@@ -53,20 +33,27 @@ def main() -> None:
     parser.add_argument("--min-wt-cc", type=int, default=None)
     parser.add_argument("--min-et-vox", type=int, default=None)
     parser.add_argument("--no-tta", action="store_true", help="Disable 4-flip TTA.")
+    parser.add_argument("--folder-only", action="store_true",
+                        help="Run on a test_inputs/ subset without making a competition archive.")
     args = parser.parse_args()
+    start = time.monotonic()
+    test_cases = discover_test_cases(args.data_root) if args.folder_only else submission_cases(args.data_root)
+    for rec in test_cases:
+        check_geometry(rec)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     models = []
     cfgs = []
     for ckpt_path in args.checkpoints:
-        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+        ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
         cfg = ckpt["config"]
         m = build_model(cfg).to(device)
         m.load_state_dict(ckpt["model_state"])
         m.eval()
         models.append(m)
         cfgs.append(cfg)
+        del ckpt
 
     cfg0 = cfgs[0]
     target_mode = cfg0["model"].get("target_mode", "regions")
@@ -86,7 +73,6 @@ def main() -> None:
         mode="gaussian",
     )
 
-    test_cases = discover_test_cases(args.data_root)
     out_dir = Path(args.output_dir)
     masks_dir = out_dir / "test_masks"
     masks_dir.mkdir(parents=True, exist_ok=True)
@@ -135,13 +121,24 @@ def main() -> None:
         out_nii.set_data_dtype(np.uint8)
         nib.save(out_nii, str(out_path))
 
+    duration = time.monotonic() - start
+    if args.folder_only:
+        print(f"Saved {len(test_cases)} masks in {masks_dir}")
+        return
     zip_path = out_dir / "predictions.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    pending = out_dir / "predictions.partial.zip"
+    with zipfile.ZipFile(pending, "w", compression=zipfile.ZIP_STORED) as zf:
         for rec in test_cases:
             fname = f"{rec['case_id']}.nii.gz"
             zf.write(masks_dir / fname, arcname=fname)
-
-    verify_submission_zip(zip_path, [r["case_id"] for r in test_cases])
+    verify_submission_zip(pending, test_cases)
+    pending.replace(zip_path)
+    with (out_dir / "inference.csv").open("w", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["cases", "device", "duration_sec", "tta", "wt_thresh", "tc_thresh",
+                         "et_thresh", "min_wt_cc_voxels", "min_et_voxels"])
+        writer.writerow([len(test_cases), torch.cuda.get_device_name() if device.type == "cuda" else "CPU",
+                         round(duration, 3), use_tta, wt_thresh, tc_thresh, et_thresh, min_wt_cc, min_et_vox])
     print(f"Submission archive ready: {zip_path}")
 
 
