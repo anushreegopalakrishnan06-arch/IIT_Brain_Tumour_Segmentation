@@ -17,13 +17,13 @@ Automated segmentation of glioma sub-regions---necrotic core (NCR), peritumoural
 \end{abstract}
 
 \section{Methodology \& Preprocessing}
-All four co-registered modalities ($240\times240\times155$) are stacked in canonical order $[\text{T1}, \text{T1c}, \text{T2}, \text{FLAIR}]$. We crop to the non-zero brain bounding box (margin 4 voxels) to eliminate empty background, apply channel-wise z-score normalization strictly inside non-zero brain tissue, and sample $128\times128\times128$ patches with a 2:1 positive-to-negative ratio. Augmentations include 3-axis flips, 3D affine rotations/scaling, intensity scaling/shifting, Gaussian noise/smoothing, and gamma contrast perturbation.
+All four co-registered modalities ($240\times240\times155$) are stacked in canonical order $[\text{T1}, \text{T1c}, \text{T2}, \text{FLAIR}]$. We crop to the non-zero brain bounding box (margin 4 voxels) to eliminate empty background, apply channel-wise z-score normalization strictly inside non-zero brain tissue, and sample $96\times96\times96$ patches with a 2:1 positive-to-negative ratio. Augmentations include 3-axis flips, 3D affine rotations/scaling, intensity scaling/shifting, Gaussian noise/smoothing, and gamma contrast perturbation.
 
 \section{Architecture \& Training Strategy}
 We train a 3D Residual \texttt{DynUNet} from scratch with channel widths $[32, 64, 128, 256, 320]$, Instance Normalization, LeakyReLU, and deep supervision across three decoder scales. Instead of 4-class softmax, the network predicts three overlapping sigmoid channels $[\text{WT}, \text{TC}, \text{ET}]$ using batch-wise Dice + BCE loss. Training uses AdamW ($\text{lr}=3\times10^{-4}$, weight decay $10^{-4}$), 10-epoch warmup + cosine annealing, FP16 AMP, and fixed random seed $42$ on stratified 5-fold splits.
 
 \section{Post-Processing \& Inference}
-Sliding-window inference ($128^3$, 50\% overlap, Gaussian weighting) with 4-flip TTA produces voxel probabilities pasted back into native $(240, 240, 155)$ coordinates. We apply 26-connected-component pruning on WT (\texttt{min\_wt\_cc\_voxels}) to suppress false-positive volume and minimum ET volume thresholding (\texttt{min\_et\_voxels}) to prevent empty-ET false positives while enforcing $\text{WT} \supseteq \text{TC} \supseteq \text{ET}$.
+Sliding-window inference ($96^3$, 50\% overlap, Gaussian weighting) with identity and three axis flips produces voxel probabilities pasted back into native $(240, 240, 155)$ coordinates. We apply 26-connected-component pruning on WT (\texttt{min\_wt\_cc\_voxels}) to suppress false-positive volume and minimum ET volume thresholding (\texttt{min\_et\_voxels}) to prevent empty-ET false positives while enforcing $\text{WT} \supseteq \text{TC} \supseteq \text{ET}$.
 
 \section{Validation Results}
 \begin{table}[h]
@@ -42,6 +42,6 @@ DynUNet + TTA + PP & -- & -- & -- & -- & -- \\
 \end{table}
 
 \section{Compute \& Limitations}
-Trained on Google Colab NVIDIA T4 (16 GB VRAM) for \textbf{X.XX} GPU-hours total (logged in \texttt{sessions.csv} and \texttt{epochs.csv}), strictly within the 9.0 T4 GPU-hour cap. Primary limitations include sensitivity to faint enhancing cores and small satellite foci near the connected-component size threshold.
+Record Google Colab NVIDIA T4 (16 GB VRAM) usage here after training. Total \textbf{X.XX} GPU-hours total (logged in \texttt{sessions.csv} and \texttt{epochs.csv}), strictly within the 9.0 T4 GPU-hour cap. Potential limitations to investigate include sensitivity to faint enhancing cores and small satellite foci near the connected-component size threshold.
 
 \end{document}
