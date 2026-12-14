@@ -19,3 +19,26 @@ def test_notebook_sources():
             assert source == path.read_text(encoding="utf-8").strip("\n") + "\n"
         else:
             compile(code, "notebook", "exec")
+
+
+def test_platform_detection(monkeypatch):
+    import os
+    import sys
+    from pathlib import Path
+
+    # Both hosts can expose /kaggle/input. Execute only platform detection.
+    setup = "".join(build()["cells"][1]["source"])
+    detection = setup[setup.index("COLAB = "):setup.index("WORK = ")]
+    monkeypatch.setattr(Path, "is_dir", lambda path: str(path) == "/kaggle/input")
+    monkeypatch.delenv("COLAB_RELEASE_TAG", raising=False)
+    monkeypatch.delitem(sys.modules, "google.colab", raising=False)
+    ns = {"os": os, "sys": sys, "Path": Path}
+    exec(detection, ns)
+    assert ns["KAGGLE"]
+    monkeypatch.setitem(sys.modules, "google.colab", object())
+    exec(detection, ns)
+    assert not ns["KAGGLE"]
+    monkeypatch.delitem(sys.modules, "google.colab")
+    monkeypatch.setenv("COLAB_RELEASE_TAG", "test")
+    exec(detection, ns)
+    assert not ns["KAGGLE"]

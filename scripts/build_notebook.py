@@ -44,7 +44,9 @@ def build():
     from pathlib import Path
 
     os.environ["CUDA_VISIBLE_DEVICES"] = "0"
-    KAGGLE = Path("/kaggle/input").is_dir()
+    # Colab can also mount /kaggle/input, so identify the active kernel first.
+    COLAB = "google.colab" in sys.modules or "COLAB_RELEASE_TAG" in os.environ
+    KAGGLE = not COLAB and Path("/kaggle/input").is_dir()
     WORK = Path("/kaggle/temp/pixels" if KAGGLE else "/content/pixels")
     WORK.mkdir(parents=True, exist_ok=True)
     os.chdir(WORK)
