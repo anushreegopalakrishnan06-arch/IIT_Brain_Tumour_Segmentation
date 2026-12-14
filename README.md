@@ -44,6 +44,8 @@ python -m src.visualize --epochs-csv "$RUN/epochs.csv" --out-dir export/media
 
 The input root contains `train/<case_id>/`, `test_inputs/<case_id>/`, `train_manifest.csv` and `test_case_ids.csv`. A nested `participants/` directory is supported. The loader stacks T1, T1c, T2 and FLAIR in that order. Training requires a segmentation mask per case. Folds stratify by ET presence and WT volume quartile with seed 42. Fold 0 is the validation set. The optional `--cache-dir` stores preprocessed volumes on private disk and needs substantial free space.
 
+KaggleHub may extract a scan as a directory named like `sample_t1c.nii`. Leave this layout intact. The loader checks that each such directory contains exactly one matching NIfTI file, such as `brain_t1ce.nii`.
+
 The default model uses two 96³ patches per case and accumulates gradients for two batches of one case each. Every completed epoch validates on the full fold without flips. Selection uses the highest local segmentation score with ET region score as the tie-breaker. Final evaluation and test inference average identity and three axis flips. The alternative SegResNet configuration is available for separate experiments. Keep the final model within the total budget.
 
 ## Inference and packaging

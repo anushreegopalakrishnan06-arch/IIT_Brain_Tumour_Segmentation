@@ -49,10 +49,18 @@ def resolve_case_files(case_dir: Path, require_label: bool = True) -> Dict[str, 
     if not case_dir.is_dir():
         raise FileNotFoundError(f"Case directory does not exist: {case_dir}")
 
-    nifti_files = sorted([p for p in case_dir.iterdir() if p.is_file() and _is_nifti(p)])
+    nifti_files = sorted(p for p in case_dir.iterdir() if _is_nifti(p))
     found: Dict[str, str] = {}
     for file_path in nifti_files:
         key = _match_modality(file_path.name)
+        # KaggleHub can unpack a modality to a .nii directory containing one scan.
+        if file_path.is_dir() and key:
+            scans = [p for p in file_path.iterdir() if p.is_file() and _is_nifti(p)]
+            if len(scans) != 1 or _match_modality(scans[0].name) != key:
+                raise ValueError(f"Expected one matching {key} scan inside {file_path}")
+            file_path = scans[0]
+        if not file_path.is_file():
+            continue
         if key in found:
             raise ValueError(f"Ambiguous {key} in {case_dir}")
         if key:

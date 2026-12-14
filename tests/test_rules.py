@@ -24,6 +24,26 @@ def test_case_ids(tmp_path):
     assert dataset._match_modality("case-T1_CE.nii.gz") == "t1c"
 
 
+def test_kagglehub_nested_modalities(tmp_path):
+    expected = []
+    for outer, inner in zip(("t1n", "t1c", "t2w", "t2f"), ("t1", "t1ce", "t2", "flair")):
+        folder = tmp_path / f"sample_{outer}.nii"
+        folder.mkdir()
+        path = folder / f"brain_{inner}.nii"
+        path.touch()
+        expected.append(str(path))
+    assert dataset.resolve_case_files(tmp_path, require_label=False)["image"] == expected
+    (tmp_path / "sample_seg.nii").touch()
+    assert dataset.resolve_case_files(tmp_path)["image"] == expected
+    wrong = folder / "brain_t1.nii"
+    wrong.touch()
+    with pytest.raises(ValueError, match="one matching flair"):
+        dataset.resolve_case_files(tmp_path)
+    path.unlink()
+    with pytest.raises(ValueError, match="one matching flair"):
+        dataset.resolve_case_files(tmp_path)
+
+
 def test_empty_and_physical_metrics():
     gt = np.zeros((10, 10, 10), dtype=np.uint8)
     pred = gt.copy()
