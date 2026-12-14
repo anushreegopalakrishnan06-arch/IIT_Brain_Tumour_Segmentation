@@ -14,6 +14,7 @@ import pandas as pd
 from matplotlib.colors import ListedColormap
 
 from src.data.dataset import resolve_case_files
+from src.cover import draw_cover
 
 # Distinct colors for labels: 0=transparent, 1=Necrotic (red), 2=Edema (gold), 3=Enhancing (cyan)
 LABEL_CMAP = ListedColormap(["none", "#ef4444", "#facc15", "#06b6d4"])
@@ -161,6 +162,7 @@ def main() -> None:
     if args.epochs_csv:
         names = args.exp_names or [p.parent.name for p in args.epochs_csv]
         plot_training_curves(args.epochs_csv, names, args.out_dir / "training_curves.png")
+        draw_cover(args.out_dir / "cover.png")
 
     if args.case_dir and args.pred_nii:
         plot_case_comparison(
