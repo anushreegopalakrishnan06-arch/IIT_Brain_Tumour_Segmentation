@@ -6,9 +6,9 @@ __pycache__/
 venv/
 
 # Data & large artifacts (never commit competition data or large weights!)
-data/
-outputs/
-runs/
+/data/
+/outputs/
+/runs/
 *.nii
 *.nii.gz
 *.pt
