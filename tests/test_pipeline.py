@@ -11,7 +11,7 @@ import pytest
 import torch
 import yaml
 
-from src import bundle, evaluate, infer, submission, train
+from src import writeup, bundle, evaluate, infer, submission, train
 from src.data import dataset
 from src.data.transforms import get_base_preprocess_transforms, load_and_preprocess_for_inference
 from src.losses.segmentation_loss import build_loss
@@ -111,6 +111,18 @@ def test_pipeline(inputs, monkeypatch):
         "best_model.pt", "epochs.csv", "sessions.csv", "configuration.csv",
         "preprocessing.csv", "inference.csv", "predictions.zip", "validation_summary.csv"
     }
+    # Reconcile the fixture's short synthetic session for the report generator.
+    staged = pd.read_csv(destination / "sessions.csv")
+    staged["cumulative_gpu_hours"] = staged.duration_sec.cumsum() / 3600
+    staged.to_csv(destination / "sessions.csv", index=False)
+    report = writeup.draft(exp, destination)
+    assert "2 validation cases" in report and "We completed 2 epochs" in report
+    assert "Test T4" in report and len(report.split()) < 2000
+    assert "case_id" not in report and ".nii.gz" not in report
+    staged["cumulative_gpu_hours"] += 1
+    staged.to_csv(destination / "sessions.csv", index=False)
+    with pytest.raises(ValueError, match="Reconcile"):
+        writeup.draft(exp, destination)
     with pytest.raises(ValueError, match="empty dataset"):
         bundle.stage(inputs, exp, destination)
     with archive.open("ab") as f:

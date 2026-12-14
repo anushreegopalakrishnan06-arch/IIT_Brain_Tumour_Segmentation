@@ -56,6 +56,7 @@ python -m src.infer --checkpoints "$WEIGHTS" --data-root "$DATA" --output-dir ou
 python -m src.submission --data-root "$DATA" --zip outputs/submission/predictions.zip
 # After your own training, evaluation and inference
 python -m src.bundle --data-root "$DATA" --run "$RUN" --destination export/dataset
+python -m src.writeup --run "$RUN" --dataset export/dataset --output export/writeup.md
 ```
 
 For a smaller folder, put cases under `example/test_inputs/<case_id>/` and run the following command. It writes masks only.
@@ -74,7 +75,7 @@ Read `eval/validation_summary.csv` for aggregate scores and `eval/val_case_metri
 
 ### Submission checklist
 
-- Complete the [writeup template](report/kaggle_writeup_template.md) with measured results and actual runtimes. Keep it within 2,000 words. Choose **Round 2 · Glioma Segmentation**.
+- Review the automatically generated `export/writeup.md` for the default DynUNet run, or complete the [writeup template](report/kaggle_writeup_template.md) for a custom model. Verify the aggregate failure analysis and runtimes against the original logs. Keep it within 2,000 words. Choose **Round 2 · Glioma Segmentation**.
 - Attach the cover and training curves, the public Kaggle notebook, the public GitHub link and the Kaggle Dataset made only from `export/dataset/`. Review any recovered session records.
 - Never attach raw scans, ground truth, data caches, split files, private overlays, credentials or the entire run directory. Clear notebook outputs before publication.
 - Submit one writeup before the deadline. A saved draft does not count.

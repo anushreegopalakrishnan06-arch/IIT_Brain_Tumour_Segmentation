@@ -170,6 +170,16 @@ def build():
     run("bundle", "--data-root", DATA, "--run", EXP, "--destination", EXPORT / "dataset")
     print("Kaggle Dataset files", sorted(p.name for p in (EXPORT / "dataset").iterdir()))
     """)
+    heading("""
+    ## Generate the technical writeup
+    This draft uses measured validation results and timings. Check all session records and
+    review the failure analysis before publication. No patient identifiers are included.
+    """)
+    cell("""
+    run("writeup", "--run", EXP, "--dataset", EXPORT / "dataset", "--output", EXPORT / "writeup.md")
+    from IPython.display import Markdown
+    display(Markdown((EXPORT / "writeup.md").read_text()))
+    """)
     return dict(nbformat=4, nbformat_minor=5, cells=cells, metadata={
         "kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
         "language_info": {"name": "python"}, "accelerator": "GPU", "colab": {"gpuType": "T4"},
