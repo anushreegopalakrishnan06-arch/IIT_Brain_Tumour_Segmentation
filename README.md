@@ -1,127 +1,89 @@
-# Pixels to Prognosis — 3D Multi-Modality Glioma Segmentation
+# Pixels to Prognosis
 
-From-scratch 3D deep learning pipeline built with **MONAI + PyTorch** for segmenting glioma sub-regions (`1: Necrotic Core`, `2: Peritumoural Edema`, `3: Enhancing Tumour`) from co-registered 4-modality MRI scans (`T1, T1c, T2, FLAIR`).
+Segment glioma in four co-registered 3D MRI scans with a randomly initialized residual DynUNet. The model predicts whole tumour (WT), tumour core (TC) and enhancing tumour (ET). The pipeline uses only the official competition files. It never downloads weights.
 
-Designed strictly under competition rules:
-- **No external datasets** and **no pretrained weights** (all models trained from scratch).
-- **Compute budget guard** (`max_gpu_hours: 8.5` default) keeping total final training strictly under the **9 T4 GPU-hour** ceiling, with full per-session & per-epoch CSV + TensorBoard tracking.
-- **Region-based formulation** (`[WT, TC, ET]`) with deep supervision, 4-flip TTA, and connected-component false-positive control.
+**Status** — CPU pipeline tests use temporary arrays. A final model, T4 timing and validation numbers require an actual competition run. This is research code for the competition.
 
----
+![DynUNet architecture](report/cover.png)
 
-## Repository Structure
+## Start on Google Colab
 
-```text
-Brain_Tumour_Segmentation/
-├── configs/
-│   ├── dynunet_regions.yaml     # Primary 3D Residual DynUNet config
-│   └── segresnet_regions.yaml   # Lightweight 3D SegResNetDS ablation config
-├── docs/
-│   └── 3D_SLICER_GUIDE.md       # Guide for 3D qualitative inspection in 3D Slicer
-├── notebooks/
-│   └── colab_train_pipeline.ipynb  # End-to-end Google Colab training & submission notebook
-├── report/
-│   ├── kaggle_writeup_template.md  # <2,000-word Kaggle Writeup template
-│   └── technical_report.tex        # LaTeX technical report template
-├── src/
-│   ├── data/
-│   │   ├── dataset.py           # Case discovery & stratified k-fold splits
-│   │   └── transforms.py        # Foreground crop, z-score norm, 3D augmentations
-│   ├── losses/
-│   │   └── segmentation_loss.py # Deep-supervision Dice + BCE / DiceCE losses
-│   ├── metrics/
-│   │   └── competition_metrics.py # Dice, HD95 (mm), lesion sensitivity, FP volume (cm³)
-│   ├── models/
-│   │   └── factory.py           # From-scratch DynUNet & SegResNet builders
-│   ├── utils/
-│   │   └── tracking.py          # CSV (epochs/sessions), TensorBoard, W&B, seed setup
-│   ├── evaluate.py              # Validation metrics, failure cases & threshold tuning
-│   ├── infer.py                 # Test-set sliding-window + TTA + predictions.zip builder
-│   ├── postprocess.py           # Hierarchical [WT, TC, ET] & connected-component cleanup
-│   ├── train.py                 # Training loop with AMP, PersistentDataset & budget guard
-│   └── visualize.py             # Matplotlib training curves & multi-planar MRI overlays
-└── requirements.txt
-```
+1. Accept the [Pixels to Prognosis rules](https://www.kaggle.com/competitions/pixels-to-prognosis/rules) with your Kaggle account.
+2. In [Colab](https://colab.research.google.com/), upload [the self-contained notebook](notebooks/colab_train_pipeline.ipynb). Select **Runtime → Change runtime type → T4 GPU**.
+3. Create a Kaggle API token in Kaggle Settings. Save it in the Colab **Secrets** panel as `KAGGLE_API_TOKEN` with notebook access. Keep it out of code, outputs and Git. Legacy username/key secrets are also supported.
+4. For a fresh run leave `PRIOR_GPU_HOURS = None`. Run the cells in order. Authorize Drive for checkpoints. Check the official dataset README and available VM disk space before training. The notebook downloads only the competition files, checks the 457 training and 115 test cases and builds a fixed split.
+5. Keep **MyDrive/PixelsToPrognosis_T4/private** through all sessions. After training, the last cells evaluate the best checkpoint, create plots, predict the test set and stage **MyDrive/PixelsToPrognosis_T4/export/dataset**. If this folder already exists, keep the old export separately before creating another one.
 
----
+The notebook includes all Python modules and configurations. It also runs in Kaggle with the competition input attached and package installation enabled. The first GPU is selected. Kaggle temporary files may disappear after a session. Publish the code without retraining to avoid duplicate GPU hours. Run `python scripts/build_notebook.py` after editing source or configs.
 
-## 1. Environment Setup
+## Training budget and recovery
 
-Tested on Python 3.10+ with PyTorch >= 2.1 and CUDA (Google Colab T4 16 GB GPU):
+Use **one T4** and one trainer. The competition limit is **9 T4 GPU-hours**. The default stop target is 8.5 hours across training sessions in the same output root. A monotonic timer checks between training batches and validation cases. The timer includes data loading, augmentation, checkpoint writes and in-training validation. Separate inspection/splitting and test inference have their own CSVs. An active operation can overrun a check. Monitor the actual runtime and keep a separate record, especially after disconnects.
+
+- On a normal resume keep the same output root, configuration and split. Training restores `last.pt` at an epoch boundary. Work since the last completed epoch still counts toward the budget.
+- If a hard crash left `.training-active`, confirm the old trainer has stopped. Recover the **total** T4 hours already spent from runtime records, including unlogged time, and set `PRIOR_GPU_HOURS` or `--prior-gpu-hours` for that restart. Preserve the interrupted session's times for the writeup and logs. Do not use a guess of zero. Return the setting to `None` after recovery.
+- A new directory or another machine cannot see past sessions. Account for those hours too. Keep interrupted session records and cross-check all logs before submission. The budget guard cannot verify time outside the run directory.
+
+## Command line reproduction
+
+Use Python 3.10+ with a CUDA-enabled PyTorch build on the T4. CPU checks were run on Python 3.12, PyTorch 2.8.0 and MONAI 1.6.2. See [requirements.txt](requirements.txt) for dependencies.
 
 ```bash
 git clone https://github.com/anushreegopalakrishnan06-arch/IIT_Brain_Tumour_Segmentation.git
 cd IIT_Brain_Tumour_Segmentation
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+export CUDA_VISIBLE_DEVICES=0
+# With the official input already mounted, set DATA to its root instead.
+DATA="$(python -c 'import kagglehub; print(kagglehub.competition_download("pixels-to-prognosis"))' | tail -1)"
+RUN=outputs/dynunet_regions_fold0
+python -m src.train --config configs/dynunet_regions.yaml --data-root "$DATA" --output-dir outputs --inspect-only
+python -m src.train --config configs/dynunet_regions.yaml --data-root "$DATA" --output-dir outputs --resume
+python -m src.evaluate --checkpoint "$RUN/best_model.pt" --data-root "$DATA" --splits-csv outputs/splits.csv --output-dir "$RUN/eval"
+python -m src.visualize --epochs-csv "$RUN/epochs.csv" --out-dir export/media
 ```
 
----
+The input root contains `train/<case_id>/`, `test_inputs/<case_id>/`, `train_manifest.csv` and `test_case_ids.csv`. A nested `participants/` directory is supported. The loader stacks T1, T1c, T2 and FLAIR in that order. Training requires a segmentation mask per case. Folds stratify by ET presence and WT volume quartile with seed 42. Fold 0 is the validation set. The optional `--cache-dir` stores preprocessed volumes on private disk and needs substantial free space.
 
-## 2. Dataset Download (Kaggle)
+The default model uses two 96³ patches per case and accumulates gradients for two batches of one case each. Every completed epoch validates on the full fold without flips. Selection uses the highest local segmentation score with ET region score as the tie-breaker. Final evaluation and test inference average identity and three axis flips. The alternative SegResNet configuration is available for separate experiments. Keep the final model within the total budget.
 
-Download the competition data (requires authenticated Kaggle credentials):
+## Inference and packaging
 
-```python
-import kagglehub
-data_root = kagglehub.competition_download("pixels-to-prognosis")
-print("Dataset path:", data_root)
-```
-
----
-
-## 3. Reproduce Training
-
-Inspect the dataset and generate the stratified 5-fold split (`outputs/splits.csv`):
+With downloaded trained weights, set `WEIGHTS` to the attached Dataset's `best_model.pt`. The checkpoint contains the model configuration. No training or split file is needed for inference.
 
 ```bash
-python -m src.train --config configs/dynunet_regions.yaml --data-root "<DATA_ROOT>" --output-dir outputs --inspect-only
+WEIGHTS="$RUN/best_model.pt"
+python -m src.infer --checkpoints "$WEIGHTS" --data-root "$DATA" --output-dir outputs/submission
+python -m src.submission --data-root "$DATA" --zip outputs/submission/predictions.zip
+# After your own training, evaluation and inference
+python -m src.bundle --data-root "$DATA" --run "$RUN" --destination export/dataset
 ```
 
-Train Fold 0 from scratch (supports `--resume` across Colab sessions while enforcing `max_gpu_hours`):
+For a smaller folder, put cases under `example/test_inputs/<case_id>/` and run the following command. It writes masks only.
 
 ```bash
-python -m src.train --config configs/dynunet_regions.yaml --data-root "<DATA_ROOT>" --output-dir outputs --resume
+python -m src.infer --checkpoints "$WEIGHTS" --data-root example --folder-only --output-dir outputs/example
 ```
 
-Outputs saved to `outputs/dynunet_regions_fold0/`:
-- `best_model.pt` / `last.pt` — Model weights, config, and seed
-- `epochs.csv` — Per-epoch train/val loss, WT/TC/ET Dice, HD95, lesion sensitivity, FP volume, timestamps, and cumulative GPU-hours
-- `sessions.csv` — Per-session start/end UTC, GPU type, duration, and seed
-- `tb/` — TensorBoard logs (`tensorboard --logdir outputs/dynunet_regions_fold0/tb`)
+All inputs must use the competition grid of 240 × 240 × 155. Masks use integer labels 0 background, 1 necrotic/non-enhancing core, 2 edema, 3 enhancing tumour. The archive verifier decodes each gzipped NIfTI, checks labels, shape, orientation and affine, and requires exactly one root-level entry per CSV ID. Packaging checks checkpoint and ZIP hashes against the run logs.
 
----
+## Validation and reporting
 
-## 4. Evaluate Validation Split & Tune Post-Processing
+For each case, each region earns `0.7 × Dice + 0.3 × (1 − min(HD95_mm, 100) / 100)`. Both empty gives one, one empty gives zero. WT, TC and ET contribute 20, 20 and 25 points. Lesion sensitivity and false-positive control each contribute 10. The remaining 15 points depend on the technical report. Our local implementation uses 26-connected WT components and the pooled 95th percentile of distances between 6-connected surfaces in millimetres. The grader's connectivity and percentile conventions are unspecified.
+
+Read `eval/validation_summary.csv` for aggregate scores and `eval/val_case_metrics.csv` for private failure analysis. Report one-sided empty counts alongside finite HD95 means. Optional `--tune-postprocess` explores a validation proxy and does not modify the selected configuration. Keep `--save-val-preds` and [3D Slicer](docs/3D_SLICER_GUIDE.md) work private.
+
+### Submission checklist
+
+- Complete the [writeup template](report/kaggle_writeup_template.md) with measured results and actual runtimes. Keep it within 2,000 words. Choose **Round 2 · Glioma Segmentation**.
+- Attach the cover and training curves, the public Kaggle notebook, the public GitHub link and the Kaggle Dataset made only from `export/dataset/`. Review any recovered session records.
+- Never attach raw scans, ground truth, data caches, split files, private overlays, credentials or the entire run directory. Clear notebook outputs before publication.
+- Submit one writeup before the deadline. A saved draft does not count.
+
+### Tests
 
 ```bash
-python -m src.evaluate \
-  --checkpoint outputs/dynunet_regions_fold0/best_model.pt \
-  --data-root "<DATA_ROOT>" \
-  --splits-csv outputs/splits.csv \
-  --output-dir outputs/dynunet_regions_fold0/eval \
-  --tune-postprocess \
-  --save-val-preds
+python -m pip install pytest
+python -m pytest -q
 ```
 
-Generate training curves and MRI overlay figures:
-
-```bash
-python -m src.visualize \
-  --epochs-csv outputs/dynunet_regions_fold0/epochs.csv \
-  --out-dir outputs/plots
-```
-
----
-
-## 5. Run Inference on a Folder of Test Cases
-
-Generate `<case_id>.nii.gz` masks (`240 x 240 x 155`, `uint8`, matching input affine/orientation) and flat `predictions.zip` verified against `test_case_ids.csv`:
-
-```bash
-python -m src.infer \
-  --checkpoints outputs/dynunet_regions_fold0/best_model.pt \
-  --data-root "<DATA_ROOT>" \
-  --output-dir outputs/submission
-```
-
-The verified submission archive is written to `outputs/submission/predictions.zip`.
+Tests cover both networks, short CPU training and reload, regional scoring, NIfTI and archive validation, budget accounting, packaging and notebook consistency. They consume no competition GPU time.

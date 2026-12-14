@@ -27,3 +27,6 @@ kaggle.json
 .pytest_cache/
 .ipynb_checkpoints/
 *.tmp
+
+# Generated Kaggle attachments
+/export/
