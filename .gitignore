@@ -19,3 +19,11 @@ venv/
 .vscode/
 .idea/
 .DS_Store
+
+# Local notebook credentials and test caches
+.env
+.env.*
+kaggle.json
+.pytest_cache/
+.ipynb_checkpoints/
+*.tmp

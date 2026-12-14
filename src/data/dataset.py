@@ -120,8 +120,9 @@ def _extract_case_ids_from_csv(csv_path: Path) -> List[str]:
     return ids
 
 
-def check_geometry(record: Dict, expected_shape=VOLUME_SHAPE):
+def check_geometry(record: Dict, expected_shape=None):
     """Check headers without decoding the MRI data."""
+    expected_shape = expected_shape or VOLUME_SHAPE
     paths = list(record["image"])
     if "label" in record:
         paths.append(record["label"])

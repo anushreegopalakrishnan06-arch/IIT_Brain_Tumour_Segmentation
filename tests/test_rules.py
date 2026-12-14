@@ -1,0 +1,93 @@
+"""Competition constraints that must hold even on malformed inputs."""
+
+import csv
+import gzip
+import zipfile
+
+import nibabel as nib
+import numpy as np
+import pytest
+
+from src import submission
+from src.data import dataset
+from src.metrics.competition_metrics import evaluate_case
+from src.utils.budget import BudgetReached, TrainingBudget
+
+
+def test_case_ids(tmp_path):
+    manifest = tmp_path / "test_case_ids.csv"
+    for bad in ("001\n001", "../case", "folder/id", " ", "foo\\id"):
+        manifest.write_text("case_id\n" + bad)
+        with pytest.raises(ValueError):
+            dataset._extract_case_ids_from_csv(manifest)
+    assert dataset._match_modality("case-T2-FLAIR.nii.gz") == "flair"
+    assert dataset._match_modality("case-T1_CE.nii.gz") == "t1c"
+
+
+def test_empty_and_physical_metrics():
+    gt = np.zeros((10, 10, 10), dtype=np.uint8)
+    pred = gt.copy()
+    gt[1, 1, 1] = gt[8, 8, 8] = 1
+    pred[1, 1, 1] = 3
+    pred[8, 8, 7] = 2
+    result = evaluate_case(pred, gt, (1., 2., 3.))
+    assert result["dice_wt"] == result["lesion_sensitivity"] == 0.5
+    assert result["hd95_wt"] == 3
+    assert result["fp_vol_cm3"] == pytest.approx(0.006)
+    assert result["fp_score_10"] == pytest.approx(9.994)
+    assert result["dice_et"] == 0 and np.isinf(result["hd95_et"])
+    perfect = evaluate_case(gt, gt)
+    assert perfect["dice_et"] == 1 and perfect["hd95_et"] == 0
+
+
+@pytest.mark.parametrize("problem", ["affine", "shape", "labels", "float", "corrupt", "nested", "duplicate", "missing"])
+def test_reject_invalid_archives(tmp_path, monkeypatch, problem):
+    shape = (4, 4, 4)
+    monkeypatch.setattr(submission, "VOLUME_SHAPE", shape)
+    monkeypatch.setattr(dataset, "VOLUME_SHAPE", shape)
+    source = tmp_path / "ref.nii.gz"
+    nib.save(nib.Nifti1Image(np.zeros(shape, np.uint8), np.eye(4)), source)
+    records = [{"case_id": "001", "image": [str(source)] * 4}]
+    arr = np.zeros((4, 4, 3) if problem == "shape" else shape,
+                   np.float32 if problem == "float" else np.uint8)
+    if problem == "labels":
+        arr[0] = 4
+    affine = np.eye(4)
+    if problem == "affine":
+        affine[1, 3] = 2
+    raw = gzip.compress(nib.Nifti1Image(arr, affine).to_bytes())
+    archive = tmp_path / "predictions.zip"
+    with zipfile.ZipFile(archive, "w") as f:
+        if problem != "missing":
+            f.writestr("dir/001.nii.gz" if problem == "nested" else "001.nii.gz",
+                       b"broken" if problem == "corrupt" else raw)
+        if problem == "duplicate":
+            with pytest.warns(UserWarning):
+                f.writestr("001.nii.gz", raw)
+    with pytest.raises(ValueError):
+        submission.verify_submission_zip(archive, records)
+
+
+def test_budget_persists_interrupted_time(tmp_path, monkeypatch):
+    clock = [100.]
+    monkeypatch.setattr("src.utils.budget.time.monotonic", lambda: clock[0])
+    session = tmp_path / "fold0"
+    session.mkdir()
+    with (session / "sessions.csv").open("w") as f:
+        csv.writer(f).writerows([["duration_sec", "cumulative_gpu_hours", "gpu_name"],
+                                 [14400, 4, "Tesla T4"], [7200, 6, "Tesla T4"]])
+    budget = TrainingBudget(tmp_path, 8.5, "Tesla T4")
+    budget.start()
+    assert budget.hours() == 6
+    clock[0] += 2.5 * 3600
+    with pytest.raises(BudgetReached):
+        budget.check()
+    with pytest.raises(RuntimeError):
+        TrainingBudget(tmp_path, 8.5, "Tesla T4")
+    with pytest.raises(BudgetReached):
+        TrainingBudget(tmp_path, 8.5, "Tesla T4", 8.6).start()
+    budget.finish()
+    with pytest.raises(ValueError):
+        TrainingBudget(tmp_path, 9.1, "Tesla T4")
+    with pytest.raises(ValueError):
+        TrainingBudget(tmp_path, 8.5, "Tesla P100")
