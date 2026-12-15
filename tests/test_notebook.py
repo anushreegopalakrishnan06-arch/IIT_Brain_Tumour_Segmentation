@@ -109,3 +109,24 @@ def test_colab_download_protects_secrets(monkeypatch):
     with pytest.raises(KeyError):
         ns["download"]()
     assert env == {}
+
+
+def test_kaggle_continuation():
+    from scripts.build_kaggle_resume import TARGET as PRIVATE, build_resume
+
+    notebook = json.loads(PRIVATE.read_text(encoding="utf-8"))
+    assert notebook == build_resume()
+    code = []
+    for cell in notebook["cells"]:
+        if cell["cell_type"] != "code":
+            continue
+        assert cell["outputs"] == []
+        source = "".join(cell["source"])
+        if not source.startswith("%%writefile"):
+            compile(source, "kaggle_resume", "exec")
+            code.append(source)
+    last = code[-1]
+    assert '"--resume", "--expect-epoch", 12, "--stop-at", 20, "--patience", 3' in last
+    assert 'SPLIT_HASH' in last and 'budget.prior' in last
+    assert sum(c.count('run("train",') for c in code) == 2  # Inspection and one guarded restart.
+    assert "drive.mount" not in "".join(code)

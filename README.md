@@ -6,6 +6,21 @@ Segment glioma in four co-registered 3D MRI scans with a randomly initialized re
 
 ![DynUNet architecture](report/cover.png)
 
+## Continue the interrupted epoch 12 run on Kaggle
+
+Use [the private restart notebook](notebooks/kaggle_resume.ipynb) **once** in a new private Kaggle session. This notebook is specific to the first, interrupted Colab run. Keep the original Drive files untouched.
+
+1. In `My Drive/PixelsToPrognosis_T4/private/dynunet_regions_fold0`, get `last.pt`, `best_model.pt`, `epochs.csv` and `sessions.csv`. Get `training_progress.csv` from the parent `private` folder. A header-only session log is expected after a hard disconnect. Stop if either checkpoint is missing.
+2. Put only those five files at the root of a **private** Kaggle dataset. Exclude scans, split tables, raw logs, credentials and any case-level data. Never attach this restart dataset or private notebook to a public writeup.
+3. From the competition's Code tab open a new private notebook. Import `kaggle_resume.ipynb`, attach the official Pixels to Prognosis input and your private dataset, enable package installation and select T4. The trainer exposes only GPU 0. If Kaggle offers T4 ×2, the second device stays unused.
+4. Verify that the first Colab session stopped by the UTC bound in the notebook and no training has run since. Run all once. Watch for **Resumed ... at epoch 13**. Never launch a parallel saved version. Download the entire `/kaggle/working/private_resume` output before ending the session. Keep it private.
+
+The notebook rebuilds the data split locally and verifies its hash. It checks epoch 12, both checkpoints and the session logs before continuing. If the shutdown record is missing, it charges through the observed upper bound and preserves the original logs. Preserve the original preprocessing time from Drive separately. The learning rate still follows the original 180-epoch schedule. The restart stops at epoch 20, after three consecutive validations without an improved score (ET score breaks ties), or at 8.5 cumulative T4 hours, whichever occurs first.
+
+This notebook ends after training. For evaluation and inference, rebuild the original split with `--inspect-only`, then restore the saved experiment files into `outputs/dynunet_regions_fold0` and the progress and preprocessing CSVs into `outputs`. Preserve any `recovered_*.csv` in the experiment folder. Follow the evaluation and inference steps below. Full test inference must finish within one hour. The packaging check rejects longer runs.
+
+After source edits, regenerate both notebooks with `python scripts/build_notebook.py` and `python -m scripts.build_kaggle_resume`.
+
 ## Start on Google Colab
 
 1. Accept the [Pixels to Prognosis rules](https://www.kaggle.com/competitions/pixels-to-prognosis/rules) with your Kaggle account.
