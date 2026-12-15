@@ -2,7 +2,17 @@
 
 Segment glioma in four co-registered 3D MRI scans with a randomly initialized residual DynUNet. The model predicts whole tumour (WT), tumour core (TC) and enhancing tumour (ET). The pipeline uses only the official competition files. It never downloads weights.
 
-**Status** — CPU pipeline tests use temporary arrays. A final model, T4 timing and validation numbers require an actual competition run. This is research code for the competition.
+**Training completed.** The fold 0 run used 365 training cases and 92 validation cases. The epoch 19 checkpoint had a mean validation Dice of 0.84429 and a local score of 71.9709/85 before flip averaging. Training ended at epoch 20 after at most 4.93637 T4 GPU-hours, including an upper bound for the interrupted session. Hidden test performance is unknown. This is research code for the competition.
+
+## Generate test predictions from the verified private backup
+
+[Open the prediction notebook in Colab](https://colab.research.google.com/github/anushreegopalakrishnan06-arch/IIT_Brain_Tumour_Segmentation/blob/main/notebooks/predict_from_kaggle.ipynb) on **CPU** with the original Drive account and access to the `IIT` secret. This procedure applies to the verified Kaggle continuation below.
+
+1. Choose **Runtime → Run all** once. This requests a separate private T4 job using the official competition input and the completed training notebook's private output. It checks the model and fold against the backup and runs the existing pipeline in inspection, evaluation and prediction modes. No optimizer steps run.
+2. Follow the printed notebook link. The job evaluates 92 validation cases and predicts the 115 test cases with the same flip averaging. It checks the masks against the manifest and original geometry, enforces the one-hour inference limit before packaging, and generates a writeup and media.
+3. After Kaggle reports completion, run the **same CPU notebook** again. Keep `kaggle-prediction.json` even after an error. The saved job is checked and the export is copied to `My Drive/PixelsToPrognosis_T4/private/prediction_export`. Review the writeup, media and `dataset` folder privately. No publication or competition submission is automated.
+
+To reproduce the training schedule from scratch, use the supplied DynUNet configuration with `--stop-at 12` on the initial run, then `--resume --expect-epoch 12 --stop-at 20 --patience 3` with the same configuration, split, and output directory. The optimizer follows the configured 180-epoch schedule. The original interruption during epoch 13 consumed time but its partial updates were discarded. Stochastic augmentations and hardware can affect exact replication.
 
 ![DynUNet architecture](report/cover.png)
 
