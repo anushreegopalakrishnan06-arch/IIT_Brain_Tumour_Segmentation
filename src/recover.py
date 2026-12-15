@@ -74,8 +74,13 @@ def recover(run: Path, stopped_by: str, *, confirmed_stopped=False):
             writer = csv.DictWriter(stream, fieldnames=list(row))
             writer.writeheader()
             writer.writerow(row)
+        # Kaggle's run folder can link to /kaggle/working on a different
+        # filesystem from the marker in /kaggle/temp. Only rename within run.
+        # Keep the active marker until both the archive and ledger are closed.
+        with (run / f".interrupted-{sid}").open("xb") as archive:
+            archive.write(marker.read_bytes())
         target.with_suffix(".tmp").rename(target)
-        marker.rename(run / f".interrupted-{sid}")
+        marker.unlink()
     return row
 
 
