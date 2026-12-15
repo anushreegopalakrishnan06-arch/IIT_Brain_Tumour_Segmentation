@@ -4,6 +4,12 @@ Segment glioma in four co-registered 3D MRI scans with a randomly initialized re
 
 **Training completed.** The fold 0 run used 365 training cases and 92 validation cases. The epoch 19 checkpoint had a mean validation Dice of 0.84429 and a local score of 71.9709/85 before flip averaging. Training ended at epoch 20 after at most 4.93637 T4 GPU-hours, including an upper bound for the interrupted session. Hidden test performance is unknown. This is research code for the competition.
 
+## Code for the Kaggle writeup
+
+Import [kaggle_submission.ipynb](notebooks/kaggle_submission.ipynb) into a clean Kaggle notebook. Keep the default `review` mode, CPU, no credentials and no attached inputs when creating the code artifact. The notebook writes and checks the embedded modules without launching any training or inference. Review notebook visibility and attachments before submitting.
+
+For independent verification in a **private** copy, attach the official data, enable dependency installation and select one T4. Use `predict` with the submitted dataset to recreate the masks, or `reproduce` to train from scratch with the original epoch boundary. Regenerate this code artifact with `python -m scripts.build_submission_notebook`. Keep the training continuation, prediction job, Drive helpers and raw outputs private.
+
 ## Generate test predictions from the verified private backup
 
 [Open the prediction notebook in Colab](https://colab.research.google.com/github/anushreegopalakrishnan06-arch/IIT_Brain_Tumour_Segmentation/blob/main/notebooks/predict_from_kaggle.ipynb) on **CPU** with the original Drive account and access to the `IIT` secret. This procedure applies to the verified Kaggle continuation below.
@@ -39,7 +45,7 @@ The notebook rebuilds the data split locally and verifies its hash. It checks ep
 
 This notebook ends after training. For evaluation and inference, rebuild the original split with `--inspect-only`, then restore the saved experiment files into `outputs/dynunet_regions_fold0` and the progress and preprocessing CSVs into `outputs`. Preserve any `recovered_*.csv` in the experiment folder. Follow the evaluation and inference steps below. Full test inference must finish within one hour. The packaging check rejects longer runs.
 
-After source edits, regenerate both notebooks with `python scripts/build_notebook.py` and `python -m scripts.build_kaggle_resume`.
+After source edits, run `python scripts/build_notebook.py`, `python -m scripts.build_kaggle_resume` and `python -m scripts.build_submission_notebook`.
 
 ## Start on Google Colab
 
@@ -74,7 +80,8 @@ export CUDA_VISIBLE_DEVICES=0
 DATA="$(python -c 'import kagglehub; print(kagglehub.competition_download("pixels-to-prognosis"))' | tail -1)"
 RUN=outputs/dynunet_regions_fold0
 python -m src.train --config configs/dynunet_regions.yaml --data-root "$DATA" --output-dir outputs --inspect-only
-python -m src.train --config configs/dynunet_regions.yaml --data-root "$DATA" --output-dir outputs --resume
+python -m src.train --config configs/dynunet_regions.yaml --data-root "$DATA" --output-dir outputs --stop-at 12
+python -m src.train --config configs/dynunet_regions.yaml --data-root "$DATA" --output-dir outputs --resume --expect-epoch 12 --stop-at 20 --patience 3
 python -m src.evaluate --checkpoint "$RUN/best_model.pt" --data-root "$DATA" --splits-csv outputs/splits.csv --output-dir "$RUN/eval"
 python -m src.visualize --epochs-csv "$RUN/epochs.csv" --out-dir export/media
 ```
