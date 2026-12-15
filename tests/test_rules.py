@@ -113,6 +113,27 @@ def test_budget_persists_interrupted_time(tmp_path, monkeypatch):
         TrainingBudget(tmp_path, 8.5, "Tesla P100")
 
 
+def test_progress_survives_a_lost_runtime(tmp_path, monkeypatch):
+    clock = [0.]
+    monkeypatch.setattr("src.utils.budget.time.monotonic", lambda: clock[0])
+    first = TrainingBudget(tmp_path, 8.5, "Tesla T4", 2)
+    competing = TrainingBudget(tmp_path, 8.5, "Tesla T4")
+    first.start()
+    with pytest.raises(FileExistsError):
+        competing.start()
+    clock[0] += 15
+    first.check()
+    clock[0] += 50
+    first.check()
+    with first.progress.open() as stream:
+        assert len(list(csv.DictReader(stream))) == 2
+    with pytest.raises(RuntimeError):
+        TrainingBudget(tmp_path, 8.5, "Tesla T4")
+    resumed = TrainingBudget(tmp_path, 8.5, "Tesla T4", 1)
+    assert resumed.prior == pytest.approx(2 + 65 / 3600)
+    assert TrainingBudget(tmp_path, 8.5, "Tesla T4", 2.1).prior == 2.1
+
+
 def test_official_scoring_is_per_case():
     from src.metrics.competition_metrics import aggregate_case_metrics, hd_score
 
