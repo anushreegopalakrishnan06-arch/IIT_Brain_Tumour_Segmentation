@@ -132,7 +132,44 @@ def test_pipeline(inputs, monkeypatch):
         writeup.draft(exp, destination)
     with pytest.raises(ValueError, match="empty dataset"):
         bundle.stage(inputs, exp, destination)
+    timing = out / "submission" / "inference.csv"
+    raw = timing.read_bytes()
+    pd.read_csv(timing).assign(duration_sec=3600.1).to_csv(timing, index=False)
+    with pytest.raises(ValueError, match="one hour"):
+        bundle.stage(inputs, exp, inputs / "too_slow")
+    timing.write_bytes(raw)
     with archive.open("ab") as f:
         f.write(b"changed")
     with pytest.raises(ValueError, match="changed"):
         bundle.stage(inputs, exp, inputs / "new")
+
+
+def test_short_resume_preserves_schedule_and_stops(inputs, monkeypatch):
+    cfg = yaml.safe_load(Path("configs/dynunet_regions.yaml").read_text())
+    cfg["model"]["filters"] = [4, 8, 16, 32]
+    cfg["data"].update(num_workers=0, num_folds=2)
+    cfg["preprocessing"]["patch_size"] = [32] * 3
+    cfg["inference"]["sw_roi_size"] = [32] * 3
+    config = inputs / "resume.yaml"
+    config.write_text(yaml.safe_dump(cfg))
+    out = inputs / "private"
+    exp = out / cfg["experiment_name"]
+    args = ["--data-root", inputs, "--output-dir", out, "--config", config]
+    resume = ["--resume", "--expect-epoch", 1, "--patience", 3]
+    with pytest.raises(FileNotFoundError, match="Refusing"):
+        run_cli(monkeypatch, train, *args, *resume)
+    original = train.validate_epoch
+
+    def fixed_validation(*params):
+        return dict(original(*params), score_85=50., score_et=10.)
+
+    monkeypatch.setattr(train, "validate_epoch", fixed_validation)
+    run_cli(monkeypatch, train, *args, "--stop-at", 1)
+    with pytest.raises(ValueError, match="Unexpected resume"):
+        run_cli(monkeypatch, train, *args, "--resume", "--expect-epoch", 2)
+    run_cli(monkeypatch, train, *args, *resume, "--stop-at", 20)
+    ckpt = torch.load(exp / "last.pt", map_location="cpu", weights_only=True)
+    assert ckpt["epoch"] == 4 and ckpt["config"]["training"]["epochs"] == 180
+    assert pd.read_csv(exp / "epochs.csv").epoch.tolist() == [1, 2, 3, 4]
+    run_cli(monkeypatch, train, *args, "--resume", "--expect-epoch", 4, "--patience", 3)
+    assert len(pd.read_csv(exp / "sessions.csv")) == 2

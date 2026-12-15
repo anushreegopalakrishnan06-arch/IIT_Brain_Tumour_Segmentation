@@ -145,7 +145,7 @@ def build():
         cmd = [sys.executable, "-u", "-m", "src." + module, *map(str, args)]
         log = OUT / (private_log or (module + ".log"))
         progress = ("Epoch ", "Checking input geometry", "Scanning training masks", "Inferring ", "Fold ",
-                    "Saved new best model", "Training time limit", "Resumed from ", "Discovered ")
+                    "Saved new best model", "Early stopping", "Training time limit", "Resumed from ", "Discovered ")
         last = -float("inf")
         with log.open("a", encoding="utf-8") as stream, subprocess.Popen(
             cmd, cwd=WORK, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"

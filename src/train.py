@@ -120,12 +120,24 @@ def main() -> None:
     parser.add_argument("--output-dir", type=str, default="outputs", help="Root outputs directory.")
     parser.add_argument("--cache-dir", type=str, default=None, help="Override MONAI persistent cache dir.")
     parser.add_argument("--resume", action="store_true", help="Resume from outputs/<exp>/last.pt if present.")
+    parser.add_argument("--expect-epoch", type=int, help="Require --resume and a checkpoint at exactly this epoch")
+    parser.add_argument("--stop-at", type=int, help="Last epoch to run without changing the LR schedule")
+    parser.add_argument("--patience", type=int, help="Stop after this many validations without a better score")
     parser.add_argument("--inspect-only", action="store_true", help="Only inspect dataset and build splits.")
     parser.add_argument("--prior-gpu-hours", type=float, help="Total previously used T4 hours, including interruptions")
     args = parser.parse_args()
 
     with open(args.config, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+
+    total_epochs = int(cfg["training"].get("epochs", 180))
+    stop_at = args.stop_at if args.stop_at is not None else total_epochs
+    if not 1 <= stop_at <= total_epochs:
+        parser.error("--stop-at must be within the configured schedule")
+    if args.patience is not None and (args.patience < 1 or cfg["training"].get("val_interval") != 1):
+        parser.error("--patience needs a positive count and validation every epoch")
+    if args.expect_epoch is not None and (not args.resume or args.expect_epoch < 1 or args.inspect_only):
+        parser.error("--expect-epoch requires a positive epoch and --resume")
 
     seed = int(cfg["seed"])
     set_seed(seed)
@@ -137,6 +149,11 @@ def main() -> None:
     exp_dir.mkdir(parents=True, exist_ok=True)
 
     splits_csv = output_dir / "splits.csv"
+    if args.expect_epoch is not None:
+        for required in [splits_csv, exp_dir / "last.pt", exp_dir / "best_model.pt",
+                         exp_dir / "epochs.csv", exp_dir / "sessions.csv"]:
+            if not required.is_file():
+                raise FileNotFoundError(f"Missing {required.name}. Refusing to start a fresh run.")
     if args.inspect_only or not splits_csv.exists():
         started = time.monotonic()
         inspect_dataset(data_root)
@@ -227,7 +244,6 @@ def main() -> None:
         lr=float(tcfg.get("lr", 3e-4)),
         weight_decay=float(tcfg.get("weight_decay", 1e-4)),
     )
-    total_epochs = int(tcfg.get("epochs", 180))
     warmup_epochs = int(tcfg.get("warmup_epochs", 10))
     scheduler = build_cosine_warmup_scheduler(optimizer, warmup_epochs, total_epochs)
 
@@ -243,6 +259,7 @@ def main() -> None:
     )
 
     start_epoch = 1
+    best_epoch = 0
     best_dice = -1.0
     best_rank = (-1.0, -1.0)
     last_ckpt_path = exp_dir / "last.pt"
@@ -254,6 +271,15 @@ def main() -> None:
         ckpt = torch.load(last_ckpt_path, map_location="cpu", weights_only=True)
         if ckpt["config"] != cfg or ckpt.get("split_hash") != split_hash:
             raise ValueError("Configuration or split changed. Use the original run files to resume.")
+        if args.expect_epoch is not None and ckpt["epoch"] != args.expect_epoch:
+            raise ValueError("Unexpected resume epoch. Check the private checkpoint.")
+        if args.patience is not None or args.expect_epoch is not None:
+            selected = torch.load(best_ckpt_path, map_location="cpu", weights_only=True)
+            best_epoch = int(selected["epoch"])
+            if (selected["config"] != cfg or not 1 <= best_epoch <= ckpt["epoch"]
+                    or selected["best_rank"] != ckpt["best_rank"]):
+                raise ValueError("Selected and latest checkpoints disagree")
+            del selected
         model.load_state_dict(ckpt["model_state"])
         optimizer.load_state_dict(ckpt["optimizer_state"])
         scheduler.load_state_dict(ckpt["scheduler_state"])
@@ -269,7 +295,10 @@ def main() -> None:
             f"(best_dice={best_dice:.4f}, cumulative_gpu_hours={budget.prior:.3f}h)"
         )
 
-    if start_epoch > total_epochs or budget.prior >= budget.cap:
+    if args.patience and start_epoch - 1 - best_epoch >= args.patience:
+        print("Early stopping already reached in the previous session.")
+        return
+    if start_epoch > stop_at or budget.prior >= budget.cap:
         print("Training already complete or budget exhausted.")
         return
     logger = ExperimentLogger(
@@ -287,7 +316,7 @@ def main() -> None:
     last_completed_epoch = start_epoch - 1
 
     try:
-        for epoch in range(start_epoch, total_epochs + 1):
+        for epoch in range(start_epoch, stop_at + 1):
             budget.check()
             ep_start = time.monotonic()
             epoch_lr = optimizer.param_groups[0]["lr"]
@@ -300,7 +329,7 @@ def main() -> None:
             num_steps = 0
             patch_dice = 0.0
 
-            pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{total_epochs}", leave=False)
+            pbar = tqdm(train_loader, desc=f"Epoch {epoch}/{stop_at}", leave=False)
             for step_idx, batch in enumerate(pbar):
                 budget.check()
                 images = batch["image"].to(device)
@@ -343,7 +372,7 @@ def main() -> None:
             train_loss = running_loss / max(1, num_steps)
 
             val_metrics: Dict[str, Any] = {}
-            if epoch == 1 or epoch % val_interval == 0 or epoch == total_epochs:
+            if epoch == 1 or epoch % val_interval == 0 or epoch == stop_at:
                 val_metrics = validate_epoch(model, val_loader, inferer, criterion, device, cfg, budget)
                 val_dice_mean = val_metrics["dice_mean"]
                 print(
@@ -355,6 +384,7 @@ def main() -> None:
 
                 rank = (val_metrics["score_85"], val_metrics["score_et"])
                 if rank > best_rank:
+                    best_epoch = epoch
                     best_rank = rank
                     best_dice = val_dice_mean
                     save_checkpoint(
@@ -420,6 +450,9 @@ def main() -> None:
                 },
                 last_ckpt_path,
             )
+            if args.patience and epoch - best_epoch >= args.patience:
+                print(f"Early stopping at epoch {epoch}. Best epoch {best_epoch}.")
+                break
     except BudgetReached as exc:
         print(f"{exc}. Retaining the last complete epoch.")
     finally:

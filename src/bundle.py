@@ -1,6 +1,7 @@
 """Stage only final model outputs for the Kaggle Dataset."""
 
 import argparse
+import math
 import shutil
 from pathlib import Path
 
@@ -27,6 +28,8 @@ def stage(data_root: Path, run: Path, destination: Path):
     if destination.exists() and any(destination.iterdir()):
         raise ValueError("Choose a new empty dataset directory to avoid stale or private files")
     inference = pd.read_csv(submission / "inference.csv").iloc[0]
+    if not math.isfinite(inference.duration_sec) or not 0 < inference.duration_sec <= 3600:
+        raise ValueError("Full test inference must finish within one hour. Try --no-tta.")
     evaluation = pd.read_csv(run / "eval" / "validation_summary.csv").iloc[0]
     digest = file_digest(run / "best_model.pt")
     if inference.checkpoint_sha256 != digest or evaluation.checkpoint_sha256 != digest:
