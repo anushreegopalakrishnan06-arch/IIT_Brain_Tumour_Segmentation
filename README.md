@@ -4,6 +4,10 @@ Segment glioma in four co-registered 3D MRI scans with a randomly initialized re
 
 **Training completed.** The fold 0 run used 365 training cases and 92 validation cases. The epoch 19 checkpoint had a mean validation Dice of 0.84429 and a local score of 71.9709/85 before flip averaging. Training ended at epoch 20 after at most 4.93637 T4 GPU-hours, including an upper bound for the interrupted session. Hidden test performance is unknown. This is research code for the competition.
 
+![Training and validation loss and validation Dice across 20 epochs](report/training_curves.png)
+
+For the media gallery, use the [architecture cover](report/cover.png) and [training curves](report/training_curves.png). Recreate the chart with `python scripts/plot_validation.py path/to/epochs.csv report/training_curves.png`. The training curves show validation before flip averaging. The final evaluation uses four views and may produce different metrics.
+
 ## Code for the Kaggle writeup
 
 Import [kaggle_submission.ipynb](notebooks/kaggle_submission.ipynb) into a clean Kaggle notebook. Keep the default `review` mode, CPU, no credentials and no attached inputs when creating the code artifact. The notebook writes and checks the embedded modules without launching any training or inference. Review notebook visibility and attachments before submitting.
