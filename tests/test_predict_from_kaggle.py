@@ -109,3 +109,34 @@ def test_collect_checks_115_masks_and_export(tmp_path, pipeline):
     with pytest.raises(ValueError, match="differs"):
         pipeline["collect"](root, dest)
     assert (dest / "writeup.md").read_text() == "keep"
+
+
+def test_watch_existing_job_no_new_launch(pipeline, tmp_path, monkeypatch):
+    import time
+    source = "test/pixels-t4-resume-0123456789"
+    target = "test/pixels-t4-predict-0123456789"
+    (tmp_path / "kaggle-epoch12-recovery-retry.json").write_text(json.dumps({"kernel": source}))
+    (tmp_path / "kaggle-prediction.json").write_text(json.dumps(
+        dict(source=source, kernel=target, model=pipeline["MODEL"])))
+    states = iter(["QUEUED", "RUNNING", "COMPLETE"])
+    waits, collected = [], []
+    monkeypatch.setattr(time, "sleep", waits.append)
+
+    def get_status(work, action, parent, job, userdata):
+        assert action == "collect" and parent == source and job == target
+        return next(states)
+
+    pipeline.update(call=get_status, collect=lambda folder, dest: collected.append(dest))
+    pipeline["execute"](tmp_path, tmp_path, None, wait_minutes=75)
+    assert waits == [120, 120]
+    assert collected == [tmp_path / "prediction_export"]
+    assert json.loads((tmp_path / "prediction_status.json").read_text())["state"] == "COMPLETE"
+
+
+@pytest.mark.parametrize("state", ["ERROR", "CANCEL_ACKNOWLEDGED", "unexpected", "RUNNING"])
+def test_monitor_stops_without_restarting(pipeline, tmp_path, state):
+    pipeline["call"] = lambda *args: state
+    pipeline["monitor"](tmp_path, tmp_path, "source", "target", None, wait_minutes=0)
+    result = json.loads((tmp_path / "prediction_status.json").read_text())
+    assert result["state"] == ("UNKNOWN" if state == "unexpected" else state)
+    assert not (tmp_path / "prediction_export").exists()
