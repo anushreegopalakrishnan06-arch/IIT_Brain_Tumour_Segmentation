@@ -63,9 +63,13 @@ def draft(run: Path, dataset: Path) -> str:
                     f"{int(summary[f'hd95_{r}_inf_count'])} | {summary[f'score_{r}']:.4f} |")
 
     session_rows = []
+    interrupted = False
     for s in sessions.itertuples():
         completed = f"{s.start_epoch}–{s.end_epoch}" if s.end_epoch >= s.start_epoch else "none"
-        session_rows.append(f"| {s.gpu_name} | {s.start_utc} | {s.end_utc} | {completed} | {s.duration_sec:.2f} |")
+        bound = getattr(s, "timing", "") == "interrupted_upper_bound"
+        interrupted |= bound
+        qualifier = " (upper bound)" if bound else ""
+        session_rows.append(f"| {s.gpu_name} | {s.start_utc} | {s.end_utc}{qualifier} | {completed} | {s.duration_sec:.2f} |")
 
     hours = sessions.cumulative_gpu_hours.max()
     if not math.isfinite(hours) or hours > 9:
@@ -73,6 +77,9 @@ def draft(run: Path, dataset: Path) -> str:
     if abs(hours * 3600 - sessions.duration_sec.sum()) > 1 or not set(epochs.session_id) <= set(sessions.session_id):
         raise ValueError("Reconcile interrupted or external GPU sessions before drafting the compute statement")
 
+    timing_note = ("For interrupted runs we estimated the start from the elapsed-time log and counted "
+                   "through the verified shutdown upper bound, including incomplete epochs."
+                   if interrupted else "")
     window = " × ".join(map(str, cfg["inference"]["sw_roi_size"]))
     patch = " × ".join(map(str, prep["patch_size"]))
     views = "the original volume and three single-axis flips" if inference.tta else "the original volume"
@@ -116,13 +123,13 @@ Mean lesion sensitivity was {summary.lesion_sensitivity:.4f} and mean unmatched 
 
 ## Compute
 
-Input checks and split creation took {row('preprocessing.csv').inspection_and_split_sec:.2f} seconds. Session durations include online preprocessing and in-training validation.
+Input checks and split creation took {row('preprocessing.csv').inspection_and_split_sec:.2f} seconds. Session durations include online preprocessing and in-training validation. {timing_note}
 
 | GPU | Start UTC | End UTC | Completed epochs | Seconds |
 |---|---|---|---|---|
 {chr(10).join(session_rows)}
 
-Total training time was {hours:.5f} T4 GPU-hours. Test inference on {inference.device} took {inference.duration_sec:.2f} seconds for {int(inference.cases)} cases, excluding archive packaging.
+Total training time was {"at most " if interrupted else ""}{hours:.5f} T4 GPU-hours. Test inference on {inference.device} took {inference.duration_sec:.2f} seconds for {int(inference.cases)} cases, excluding archive packaging.
 """
     if len(report.split()) > 2000:
         raise ValueError("Shorten the session table to stay within 2,000 words")

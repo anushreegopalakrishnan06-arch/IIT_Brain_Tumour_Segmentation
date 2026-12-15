@@ -22,7 +22,8 @@ Use **one T4** and one trainer. The competition limit is **9 T4 GPU-hours**. The
 
 - On a normal resume keep the same output root, configuration and split. Training restores `last.pt` at an epoch boundary. Work since the last completed epoch still counts toward the budget.
 - The private `training_progress.csv` records elapsed time at startup and roughly once per minute between batches or validation cases. Its largest total is a lower bound. Include any time after the last entry when reconciling an interrupted session. Keep this file with the private run folder.
-- If a hard crash left `.training-active`, confirm the old trainer has stopped. Recover the **total** T4 hours already spent from runtime records, including unlogged time, and set `PRIOR_GPU_HOURS` or `--prior-gpu-hours` for that restart. Preserve the interrupted session's times for the writeup and logs. Do not use a guess of zero. Return the setting to `None` after recovery.
+- If a hard crash left `.training-active`, confirm the old trainer has stopped. For a session with completed epochs, preview recovery with `python -m src.recover --run "$RUN" --stopped-by "$STOP_UTC"`. Use the first UTC timestamp when you verified the trainer had stopped, including the offset. Review the result before repeating with `--confirmed-stopped`. This preserves the raw logs, archives the marker and counts the interrupted session through the observed stop as an upper bound. Leave `PRIOR_GPU_HOURS = None` after successful recovery.
+- If the session cannot be reconstructed, reconcile the logs manually. Use `PRIOR_GPU_HOURS` or `--prior-gpu-hours` to include all prior time, including unlogged work. Never assume a missing session took zero time.
 - A new directory or another machine cannot see past sessions. Account for those hours too. Keep interrupted session records and cross-check all logs before submission. The budget guard cannot verify time outside the run directory.
 
 ## Command line reproduction

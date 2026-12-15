@@ -119,6 +119,13 @@ def test_pipeline(inputs, monkeypatch):
     assert "2 validation cases" in report and "We completed 2 epochs" in report
     assert "Test T4" in report and len(report.split()) < 2000
     assert "case_id" not in report and ".nii.gz" not in report
+    # Exercise export and disclosure when a T4 VM never closed its session log.
+    sessions.iloc[:0].to_csv(exp / "sessions.csv", index=False)
+    staged["timing"] = "interrupted_upper_bound"
+    staged.to_csv(exp / "recovered_fixture.csv", index=False)
+    recovered = inputs / "recovered"
+    bundle.stage(inputs, exp, recovered)
+    assert "Total training time was at most" in writeup.draft(exp, recovered)
     staged["cumulative_gpu_hours"] += 1
     staged.to_csv(destination / "sessions.csv", index=False)
     with pytest.raises(ValueError, match="Reconcile"):

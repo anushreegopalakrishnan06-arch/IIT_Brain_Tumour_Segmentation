@@ -38,7 +38,16 @@ def stage(data_root: Path, run: Path, destination: Path):
     if cfg != checkpoint["config"]:
         raise ValueError("Checkpoint and run configuration differ")
     epochs = pd.read_csv(run / "epochs.csv")
-    sessions = pd.read_csv(run / "sessions.csv")
+    sessions = pd.read_csv(run / "sessions.csv", dtype={"session_id": str})
+    recovered = sorted(run.glob("recovered_*.csv"))
+    if recovered:
+        sessions["timing"] = "measured"
+        frames = [pd.read_csv(path, dtype={"session_id": str}) for path in recovered]
+        if not sessions.empty:
+            frames.append(sessions)
+        sessions = pd.concat(frames, ignore_index=True).sort_values("cumulative_gpu_hours")
+        if sessions.session_id.duplicated().any():
+            raise ValueError("Duplicate recovered session")
     if sessions.empty or not sessions.gpu_name.str.contains(r"\bT4\b").all():
         raise ValueError("Final training sessions must be on a T4")
     if sessions.cumulative_gpu_hours.max() > 9 or sessions.duration_sec.sum() > 9 * 3600:
@@ -50,7 +59,10 @@ def stage(data_root: Path, run: Path, destination: Path):
     verify_submission_zip(submission / "predictions.zip", submission_cases(data_root))
     destination.mkdir(parents=True, exist_ok=True)
     for source in sources:
-        shutil.copyfile(source, destination / source.name)
+        if recovered and source.name == "sessions.csv":
+            sessions.to_csv(destination / source.name, index=False)
+        else:
+            shutil.copyfile(source, destination / source.name)
     # Keep the full configuration with the checkpoint and provide a flat CSV for review.
     pd.json_normalize(cfg).to_csv(destination / "configuration.csv", index=False)
     print(f"Prepared {destination}. Review the session history before uploading.")

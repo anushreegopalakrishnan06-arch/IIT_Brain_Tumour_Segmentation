@@ -32,7 +32,7 @@ class TrainingBudget:
                                "and supply --prior-gpu-hours with the total already used.")
         # Older versions reported totals per experiment. Sum session durations as a lower bound.
         seconds = 0.0
-        for log in root.glob("*/sessions.csv"):
+        for log in [*root.glob("*/sessions.csv"), *root.glob("*/recovered_*.csv")]:
             with log.open(newline="") as stream:
                 for row in csv.DictReader(stream):
                     if row["gpu_name"] != "CPU":

@@ -176,8 +176,12 @@ def build():
     heading("""
     ## Train or resume
     Run one trainer at a time. On a normal resume, Drive restores the last completed epoch and session
-    totals. After a hard interruption, first check the actual T4 usage and update `PRIOR_GPU_HOURS`
-    above. Keep a separate runtime record. The timer cannot interrupt an active GPU operation.
+    totals. After a hard interruption verify the old session has stopped. Before running the trainer,
+    preview a recovery in a separate cell with `from src.recover import recover` and
+    `recover(EXP, stopped_by=stop_utc)`. Supply the verified shutdown upper bound as an ISO UTC string.
+    Review the preview and repeat with `confirmed_stopped=True` to archive the marker and include
+    unfinished work in the budget. Leave `PRIOR_GPU_HOURS` unset after recovery. Keep a separate
+    runtime record. The timer cannot interrupt an active GPU operation.
     """)
     cell("""
     prior = [] if PRIOR_GPU_HOURS is None else ["--prior-gpu-hours", PRIOR_GPU_HOURS]
