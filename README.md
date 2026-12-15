@@ -12,6 +12,10 @@ Segment glioma in four co-registered 3D MRI scans with a randomly initialized re
 
 If the first job stopped at `marker.rename` with `Errno 18` before training, use the [Colab launcher](https://colab.research.google.com/github/anushreegopalakrishnan06-arch/IIT_Brain_Tumour_Segmentation/blob/main/notebooks/start_kaggle_from_drive.ipynb) on CPU. Keep the original receipt and the downloaded `download (1).txt` log together in the private Drive folder. Run all once. The launcher checks the saved job status, receipt and log digests, and the five checkpoint files. Enter `RETRY` only if no later training has run. The new private version reuses the original Kaggle dataset. Keep both receipts even if the request times out. Check Kaggle Logs for `Resumed from ... at epoch 13` and the first batch. Skip the manual setup below when using the launcher.
 
+### Verify the saved retry output
+
+[Open the results checker in Colab](https://colab.research.google.com/github/anushreegopalakrishnan06-arch/IIT_Brain_Tumour_Segmentation/blob/main/notebooks/check_kaggle_result.ipynb) on CPU. Allow access to the existing `IIT` secret and select **Runtime → Run all**. This checks the private notebook named in the Drive retry receipt. After Kaggle reports completion it verifies the original split, epochs, selected checkpoint, validation score and T4 records. It copies the model and training files into `My Drive/PixelsToPrognosis_T4/private/private_resume` and writes `verified_result.json` after checking the copies. Keep that folder private. This step does not start a trainer or submit predictions.
+
 ### Manual setup for a first launch
 
 Use [the private restart notebook](notebooks/kaggle_resume.ipynb) **once** in a new private Kaggle session. This notebook is specific to the first, interrupted Colab run. Keep the original Drive files untouched.
