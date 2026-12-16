@@ -124,15 +124,9 @@ def build_submission():
     without simulating a disconnection. Partial epoch updates were discarded and the
     time spent on them was included in the original session log.
 
-    | Epoch | WT Dice | TC Dice | ET Dice | Mean Dice | Local score / 85 |
-    |---|---|---|---|---|---|
-    | 12 | 0.87672 | 0.81501 | 0.77174 | 0.82116 | 69.420 |
-    | **19** | **0.89335** | **0.83464** | **0.80489** | **0.84429** | **71.971** |
-    | 20 | 0.89448 | 0.82747 | 0.79433 | 0.83876 | 71.288 |
-
-    These are held-out validation measurements before flip averaging. Although loss
-    fell at epoch 20, overlap declined for TC and ET. Epoch 19 had the highest local
-    score. The same fold informed selection, so these estimates may be optimistic.
+    Use the private epoch log to compare validation scores before flip averaging.
+    Select the highest local score, breaking ties with the enhancing tumour score.
+    The same fold informs selection, so these estimates may be optimistic.
     Exact training results can vary with hardware and augmentation randomness.
     """)
     add("""

@@ -58,7 +58,7 @@ subprocess.run([sys.executable, "-c", probe], check=True)''',
     4: r'''## Check both checkpoints before rebuilding the split
 
 The original weights, optimizer and schedule must be present. These checks only read the five private input files.''',
-    5: r'''import csv, torch, math
+    5: r'''import csv, torch, math, hashlib
 CONFIG = "configs/dynunet_regions.yaml"
 EXP = OUT / "dynunet_regions_fold0"
 
@@ -75,15 +75,18 @@ def check_source():
         raise ValueError("Missing optimizer, scheduler, split hash or weights.")
     if latest["config"] != best["config"] or not best["model_state"]:
         raise ValueError("Inconsistent model state or configuration.")
-    history = read_csv(SOURCE / "epochs.csv")
+    log = SOURCE / "epochs.csv"
+    if hashlib.sha256(log.read_bytes()).hexdigest() != "15054cbf8d8ffd70f88766bc87a8da525239800d41aa4d3101d966dc2692289b":
+        raise ValueError("The epoch log does not match the original Colab run.")
+    history = read_csv(log)
     if [int(r["epoch"]) for r in history] != list(range(1, 13)):
         raise ValueError("Expected exactly 12 completed epochs.")
     if len({r["session_id"] for r in history}) != 1 or not all("T4" in r["gpu_name"].split() for r in history):
         raise ValueError("This notebook requires the original single T4 session.")
     score = float(history[-1]["val_score_85"])
-    if not math.isclose(score, best["best_rank"][0], abs_tol=1e-5) or abs(score - 69.420) > 0.001:
+    if not math.isclose(score, best["best_rank"][0], abs_tol=1e-5):
         raise ValueError("The epoch 12 score does not match the observed Colab run.")
-    print(f"Verified epoch 12. Validation score {score:.3f}/85.")
+    print("Verified epoch 12 against the original log.")
     return latest["split_hash"], latest["config"], float(latest["cumulative_gpu_hours"])
 
 SPLIT_HASH, ORIGINAL_CONFIG, CKPT_HOURS = check_source()

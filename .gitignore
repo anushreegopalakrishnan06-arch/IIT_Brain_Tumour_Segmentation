@@ -30,3 +30,7 @@ kaggle.json
 
 # Generated Kaggle attachments
 /export/
+
+# Keep generated reports and run-specific figures out of the public repository.
+*.pdf
+/report/training_curves.png

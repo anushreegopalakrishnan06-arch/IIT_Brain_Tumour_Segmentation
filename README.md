@@ -2,11 +2,7 @@
 
 Segment glioma in four co-registered 3D MRI scans with a randomly initialized residual DynUNet. The model predicts whole tumour (WT), tumour core (TC) and enhancing tumour (ET). The pipeline uses only the official competition files. It never downloads weights.
 
-**Training completed.** The fold 0 run used 365 training cases and 92 validation cases. The epoch 19 checkpoint had a mean validation Dice of 0.84429 and a local score of 71.9709/85 before flip averaging. Training ended at epoch 20 after at most 4.93637 T4 GPU-hours, including an upper bound for the interrupted session. Hidden test performance is unknown. This is research code for the competition.
-
-![Training and validation loss and validation Dice across 20 epochs](report/training_curves.png)
-
-For the media gallery, use the [architecture cover](report/cover.png) and [training curves](report/training_curves.png). Recreate the chart with `python scripts/plot_validation.py path/to/epochs.csv report/training_curves.png`. The training curves show validation before flip averaging. With four views the same checkpoint reached mean validation Dice 0.84706 and a local score of 72.212/85. Test inference for 115 cases took 740.024 seconds on one T4.
+Keep run outputs, validation scores and reports in private storage. The [architecture diagram](report/cover.png) shows the model structure.
 
 ## Prepare private Kaggle attachments from the completed run
 
