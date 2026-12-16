@@ -2,6 +2,11 @@
 
 Segment glioma in four co-registered 3D MRI scans with a randomly initialized residual DynUNet. The model predicts whole tumour (WT), tumour core (TC) and enhancing tumour (ET). The pipeline uses only the official competition files. It never downloads weights.
 
+## Results and PDFs
+
+- **[Final technical report (PDF, 2 pages)](report/Glioma_Segmentation_Report.pdf)** — Model design, validation results, missed lesions and GPU usage.
+- **[Predicted masks for all 115 test cases (PDF, restricted)](https://drive.google.com/file/d/1Esg3ukKNwIEtpsO98woEBRXmqYjS6X3v/view?usp=drivesdk)** — Axial, coronal and sagittal views of each mask. Requires Google Drive access. The original MRI scans are omitted.
+
 **Training completed.** The fold 0 run used 365 training cases and 92 validation cases. The epoch 19 checkpoint had a mean validation Dice of 0.84429 and a local score of 71.9709/85 before flip averaging. Training ended at epoch 20 after at most 4.93637 T4 GPU-hours, including an upper bound for the interrupted session. Hidden test performance is unknown. This is research code for the competition.
 
 ![Training and validation loss and validation Dice across 20 epochs](report/training_curves.png)
