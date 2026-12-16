@@ -16,6 +16,10 @@ Keep `submission_status.json`. If `PROCESSING_DATASET` returned HTTP 403, open t
 
 At `READY_FOR_WRITEUP`, confirm the deadline and team, then attach the verified dataset and separate code notebook. At `DATASET_MISMATCH` or `CHECK_DATASET_ACCESS`, stop and inspect the file list. Never attach the helper itself. Nothing is published or submitted by this notebook.
 
+### Audit a dataset that Kaggle unpacked
+
+If Version 2 still reports `DATASET_MISMATCH`, use [the read-only audit](notebooks/audit_kaggle_masks.ipynb) in a private CPU Colab session with the same Drive and `IIT` access. It downloads both dataset versions, compares decompressed NIfTI hashes against the reviewed 115-case archive and records missing or changed IDs in `private/kaggle_mask_audit.json`. It tests the ZIP and supporting files separately. A complete folder of expanded masks alone does not pass the ZIP check. Review competition guidance before submitting. This audit makes no Kaggle changes.
+
 ## Code for the Kaggle writeup
 
 Import [kaggle_submission.ipynb](notebooks/kaggle_submission.ipynb) into a clean Kaggle notebook. Keep the default `review` mode, CPU, no credentials and no attached inputs when creating the code artifact. The notebook writes and checks the embedded modules without launching any training or inference. Review notebook visibility and attachments before submitting.
