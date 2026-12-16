@@ -4,6 +4,16 @@ Segment glioma in four co-registered 3D MRI scans with a randomly initialized re
 
 Keep run outputs, validation scores and reports in private storage. The [architecture diagram](report/cover.png) shows the model structure.
 
+## Continue from epoch 20 on a Kaggle T4
+
+[Open the CPU launcher in Colab](https://colab.research.google.com/github/anushreegopalakrishnan06-arch/IIT_Brain_Tumour_Segmentation/blob/main/notebooks/continue_from_epoch_20.ipynb)
+
+This launcher is specific to the completed epoch 20 run. Use it only if no additional training has run since then. The same Kaggle account needs access to the Round 2 input. In CPU Colab, allow the notebook to read the existing `IIT` secret and run all cells once. Use the original Drive account with the verified `private_resume` folder and the recovery receipt.
+
+The private Kaggle job uses one T4 for epochs 21–24. It checks the training state, prior GPU hours, configuration and regenerated split before continuing the same learning rate schedule. It validates each epoch and evaluates a new best checkpoint with flip averaging. A higher training-time validation score does not guarantee a better four-view score. Keep both models until the comparison is complete.
+
+Keep `kaggle-continue-20.json`. Reopening this launcher checks the existing job and collects the output in `private_continue`. If a job fails, check the logs and account for any GPU time before attempting recovery. The launcher never submits predictions.
+
 ## Prepare private Kaggle attachments from the completed run
 
 The [CPU upload helper](notebooks/prepare_kaggle_files.ipynb) is specific to the reviewed run. It checks the original Drive prediction receipt and hashes before creating a private dataset and a separate offline CPU review notebook. Use the original account with the Colab secret `IIT` enabled and run all cells once. It expects `prediction_export/dataset/` and `submission_review/` in the private Drive folder, including the reviewed `Glioma_Segmentation_Report.pdf` and `kaggle_submission.ipynb`. Recovery mode is on by default. Set `RECOVER_EXPANDED_ZIP = False` only for the first upload. Other runs should use the manual checklist below.
