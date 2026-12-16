@@ -10,9 +10,11 @@ For the media gallery, use the [architecture cover](report/cover.png) and [train
 
 ## Prepare private Kaggle attachments from the completed run
 
-The [CPU upload helper](notebooks/prepare_kaggle_files.ipynb) is specific to the reviewed run. It checks the original Drive prediction receipt and hashes before creating a private dataset and a separate offline CPU review notebook. Use the original account with the Colab secret `IIT` enabled and run all cells once. It expects `prediction_export/dataset/` and `submission_review/` in the private Drive folder, including the reviewed `Glioma_Segmentation_Report.pdf` and `kaggle_submission.ipynb`. Other runs should use the manual checklist below.
+The [CPU upload helper](notebooks/prepare_kaggle_files.ipynb) is specific to the reviewed run. It checks the original Drive prediction receipt and hashes before creating a private dataset and a separate offline CPU review notebook. Use the original account with the Colab secret `IIT` enabled and run all cells once. It expects `prediction_export/dataset/` and `submission_review/` in the private Drive folder, including the reviewed `Glioma_Segmentation_Report.pdf` and `kaggle_submission.ipynb`. Recovery mode is on by default. Set `RECOVER_EXPANDED_ZIP = False` only for the first upload. Other runs should use the manual checklist below.
 
-Keep `submission_status.json` for repeat checks. At `READY_FOR_WRITEUP`, confirm the deadline and team, then use the two resulting links in the competition writeup. If Kaggle changes the archive or file sizes, the helper stops at `DATASET_MISMATCH` for inspection. Never attach the helper itself. The helper does not publish resources or submit an entry.
+Keep `submission_status.json`. If `PROCESSING_DATASET` returned HTTP 403, open the updated notebook on CPU and run all in recovery mode. It checks the existing dataset directly. If private Version 1 contains exactly the expected eight supporting files and 115 expanded masks by name and size, it requests one additional version with all nine files inside a transport ZIP. It retains Version 1. Extraction behaviour can vary. The helper checks the new file list and hashes the downloaded predictions ZIP before reporting success.
+
+At `READY_FOR_WRITEUP`, confirm the deadline and team, then attach the verified dataset and separate code notebook. At `DATASET_MISMATCH` or `CHECK_DATASET_ACCESS`, stop and inspect the file list. Never attach the helper itself. Nothing is published or submitted by this notebook.
 
 ## Code for the Kaggle writeup
 

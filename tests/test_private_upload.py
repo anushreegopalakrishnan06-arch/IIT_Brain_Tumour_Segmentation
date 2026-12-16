@@ -109,3 +109,128 @@ def test_kaggle_client(tmp_path, monkeypatch, mode):
                   "closed": "DEADLINE_PASSED"}
         assert json.loads(receipt.read_text())["state"] == result[mode]
         assert calls == ([] if mode == "closed" else ["data"])
+
+
+@pytest.mark.parametrize("temporary", [True, False])
+def test_resume_after_status_forbidden(tmp_path, monkeypatch, temporary):
+    import time
+    from unittest.mock import Mock
+
+    monkeypatch.chdir(tmp_path)
+    receipt = tmp_path / "submission_status.json"
+    monkeypatch.setattr(sys, "argv", ["mock", str(receipt)])
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    env = helper()
+    job = dict(owner="me", dataset="me/outputs", notebook="me/notebook", sizes={"predictions.zip": 17})
+    with pytest.raises(ValueError, match="Missing original"):
+        env["resume"](job, receipt, True)
+    receipt.write_text(json.dumps(dict(job, state="PROCESSING_DATASET", uploaded=True, http=403)))
+    env["resume"](job, receipt, True)
+    assert job["uploaded"] and "http" not in job
+    Path("request.json").write_text(json.dumps(job))
+    denied = RuntimeError("private diagnostic")
+    denied.response = Obj(status_code=403)
+    listing = Obj(next_page_token="", files=[Obj(name="predictions.zip", total_bytes=17)])
+    Path("data").mkdir()
+    Path("data/predictions.zip").write_bytes(b"x" * 17)
+    responses = [denied, Obj(files=[]), listing] if temporary else [denied] * 8
+    api = Obj(get_config_value=lambda _: "me", competitions_list=lambda **k: Obj(competitions=[]),
+              dataset_list_files=Mock(side_effect=responses),
+              dataset_download_file=lambda ref, name, path, **kw: (Path(path)/name).write_bytes(b"x" * 17),
+              kernels_list_with_response=lambda **k: Obj(kernels=[], next_page_token=""),
+              kernels_push=Mock(return_value=Obj(error=None)),
+              kernels_status=lambda ref: Obj(status="COMPLETE"))
+    monkeypatch.setitem(sys.modules, "kaggle", Obj(api=api))
+    if temporary:
+        exec(env["CLIENT"], {})
+        api.kernels_push.assert_called_once_with("kernel")
+        assert json.loads(receipt.read_text())["state"] == "READY_FOR_WRITEUP"
+    else:
+        with pytest.raises(SystemExit):
+            exec(env["CLIENT"], {})
+        api.kernels_push.assert_not_called()
+        saved = json.loads(receipt.read_text())
+        assert saved["state"] == "CHECK_DATASET_ACCESS" and saved["file_http"] == 403
+    assert "private diagnostic" not in receipt.read_text()
+    assert api.dataset_list_files.call_count == len(responses)
+
+
+@pytest.mark.parametrize("mode", ["preserved", "expanded_again", "public", "tampered", "newer"])
+def test_transport_archive(tmp_path, monkeypatch, mode):
+    import gzip
+    import shutil
+    from contextlib import nullcontext
+    from zipfile import ZipFile
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(sys, "argv", ["test", "status.json"])
+    data = Path("data")
+    data.mkdir()
+    original = data / "predictions.zip"
+    for i in range(8):
+        (data / f"log{i}").write_bytes(b"abc")
+    remote = {p.name: p.stat().st_size for p in data.iterdir()}
+    with ZipFile(original, "w") as z:
+        for i in range(115):
+            z.writestr(f"{i}.nii.gz", gzip.compress(b"mask"))
+            remote[f"predictions/{i}.nii"] = 4
+    sizes = {p.name: p.stat().st_size for p in data.iterdir()}
+    job = dict(owner="me", dataset="me/outputs", notebook="me/notebook",
+               sizes=sizes, uploaded=True, repair=True)
+    Path("request.json").write_text(json.dumps(job))
+    calls = []
+
+    def create(folder, *args, **kwargs):
+        assert kwargs["delete_old_versions"] is False
+        with ZipFile(Path(folder) / "archive.zip") as z:
+            assert set(z.namelist()) == set(sizes)
+            assert z.read("predictions.zip") == original.read_bytes()
+        calls.append("version")
+        return Obj(error=None)
+
+    def files(ref, page_size, page_token=None):
+        items = remote if ref == "me/outputs" or mode == "expanded_again" else sizes
+        offset = int(page_token or 0)
+        records = [Obj(name=k, total_bytes=v) for k, v in items.items()]
+        return Obj(dataset_files=records[offset:offset + page_size],
+                   next_page_token="100" if len(records) > offset + page_size else "")
+
+    def download(ref, name, path, **kwargs):
+        assert ref == "me/outputs/2"
+        if mode == "tampered":
+            (Path(path) / name).write_bytes(b"bad")
+        else:
+            shutil.copyfile(original, Path(path) / name)
+
+    info = Obj(ref="me/outputs", is_private=mode != "public",
+               current_version_number=3 if mode == "newer" else 1)
+    client = Obj(datasets=Obj(dataset_api_client=Obj(get_dataset=lambda r: info)))
+    api = Obj(get_config_value=lambda _: "me", competitions_list=lambda **k: Obj(competitions=[]),
+              build_kaggle_client=lambda: nullcontext(client), dataset_list_files=files,
+              dataset_create_version=create, dataset_download_file=download,
+              kernels_list_with_response=lambda **k: Obj(kernels=[], next_page_token=""),
+              kernels_push=lambda _: Obj(error=None), kernels_status=lambda ref: Obj(status="COMPLETE"))
+    monkeypatch.setitem(sys.modules, "kaggle", Obj(api=api))
+    monkeypatch.setitem(sys.modules, "kagglesdk.datasets.types.dataset_api_service", Obj(ApiGetDatasetRequest=Obj))
+    code = helper()["CLIENT"]
+    if mode == "public":
+        with pytest.raises(ValueError, match="private dataset"):
+            exec(code, {})
+        assert not calls
+        return
+    if mode in {"newer", "tampered"}:
+        with pytest.raises(SystemExit):
+            exec(code, {})
+    else:
+        exec(code, {})
+    saved = json.loads(Path("status.json").read_text())
+    expected = dict(preserved="READY_FOR_WRITEUP", expanded_again="DATASET_MISMATCH",
+                    tampered="ARCHIVE_HASH_MISMATCH", newer="DATASET_MISMATCH")
+    assert saved["state"] == expected[mode]
+    assert calls == ([] if mode == "newer" else ["version"])
+    if mode == "preserved":
+        assert saved["verified_archive"] and saved["cpu_complete"]
