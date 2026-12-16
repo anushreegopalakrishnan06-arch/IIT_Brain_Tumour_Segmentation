@@ -11,6 +11,7 @@ import pytest
 import torch
 import yaml
 
+from scripts import encode_submission
 from src import writeup, bundle, evaluate, infer, submission, train
 from src.data import dataset
 from src.data.transforms import get_base_preprocess_transforms, load_and_preprocess_for_inference
@@ -98,6 +99,15 @@ def test_pipeline(inputs, monkeypatch):
     run_cli(monkeypatch, submission, "--data-root", inputs, "--zip", archive)
     with zipfile.ZipFile(archive) as z:
         assert z.namelist() == ["004.nii.gz"]
+
+    leaderboard = archive.with_name("submission.csv")
+    run_cli(monkeypatch, encode_submission, archive, inputs / "participants/test_case_ids.csv", leaderboard)
+    row = pd.read_csv(leaderboard, dtype=str).iloc[0]
+    assert row.Id == "004"
+    pairs = np.fromstring(row.Prediction, sep=" ", dtype=int).reshape(-1, 2)
+    decoded = np.repeat(pairs[:, 0], pairs[:, 1]).reshape(dataset.VOLUME_SHAPE)
+    saved = nib.load(archive.parent / "test_masks/004.nii.gz")
+    np.testing.assert_array_equal(decoded, np.asarray(saved.dataobj))
 
     # Real CPU sessions must be rejected. Exercise the T4 branch with isolated test metadata.
     destination = inputs / "dataset"

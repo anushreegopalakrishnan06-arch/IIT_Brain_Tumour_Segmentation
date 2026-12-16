@@ -34,3 +34,8 @@ kaggle.json
 # Keep generated reports and run-specific figures out of the public repository.
 *.pdf
 /report/training_curves.png
+
+# Round 2 exports and competition manifests
+submission.csv
+test_case_ids.csv
+train_manifest.csv
