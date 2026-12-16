@@ -6,7 +6,13 @@ Segment glioma in four co-registered 3D MRI scans with a randomly initialized re
 
 ![Training and validation loss and validation Dice across 20 epochs](report/training_curves.png)
 
-For the media gallery, use the [architecture cover](report/cover.png) and [training curves](report/training_curves.png). Recreate the chart with `python scripts/plot_validation.py path/to/epochs.csv report/training_curves.png`. The training curves show validation before flip averaging. The final evaluation uses four views and may produce different metrics.
+For the media gallery, use the [architecture cover](report/cover.png) and [training curves](report/training_curves.png). Recreate the chart with `python scripts/plot_validation.py path/to/epochs.csv report/training_curves.png`. The training curves show validation before flip averaging. With four views the same checkpoint reached mean validation Dice 0.84706 and a local score of 72.212/85. Test inference for 115 cases took 740.024 seconds on one T4.
+
+## Prepare private Kaggle attachments from the completed run
+
+The [CPU upload helper](notebooks/prepare_kaggle_files.ipynb) is specific to the reviewed run. It checks the original Drive prediction receipt and hashes before creating a private dataset and a separate offline CPU review notebook. Use the original account with the Colab secret `IIT` enabled and run all cells once. It expects `prediction_export/dataset/` and `submission_review/` in the private Drive folder, including the reviewed `Glioma_Segmentation_Report.pdf` and `kaggle_submission.ipynb`. Other runs should use the manual checklist below.
+
+Keep `submission_status.json` for repeat checks. At `READY_FOR_WRITEUP`, confirm the deadline and team, then use the two resulting links in the competition writeup. If Kaggle changes the archive or file sizes, the helper stops at `DATASET_MISMATCH` for inspection. Never attach the helper itself. The helper does not publish resources or submit an entry.
 
 ## Code for the Kaggle writeup
 
@@ -126,7 +132,7 @@ Read `eval/validation_summary.csv` for aggregate scores and `eval/val_case_metri
 ### Submission checklist
 
 - Review the automatically generated `export/writeup.md` for the default DynUNet run, or complete the [writeup template](report/kaggle_writeup_template.md) for a custom model. Verify the aggregate failure analysis and runtimes against the original logs. Keep it within 2,000 words. Choose **Round 2 · Glioma Segmentation**.
-- Attach the cover and training curves, the public Kaggle notebook, the public GitHub link and the Kaggle Dataset made only from `export/dataset/`. Review any recovered session records.
+- Attach the cover and training curves, the public Kaggle notebook, the public GitHub link and the Kaggle Dataset containing the eight files from `export/dataset/` and the technical report PDF. Review any recovered session records.
 - Never attach raw scans, ground truth, data caches, split files, private overlays, credentials or the entire run directory. Clear notebook outputs before publication.
 - Submit one writeup before the deadline. A saved draft does not count.
 
